@@ -30,7 +30,7 @@ automobiliste et aucun secret dans l'application.
   d'inactivité.
   Source : https://appwrite.io/blog/post/introducing-appwrite-cloud-start-plan
 
-## Déploiement par Sylvain, un écran à la fois
+## Déploiement par le responsable, un écran à la fois
 
 Ne payer rien. Si Cloudflare demande une carte ou un plan payant, arrêter et
 envoyer une capture sans informations personnelles.
@@ -58,7 +58,7 @@ envoyer une capture sans informations personnelles.
 Wrangler provisionne automatiquement la base D1 `capnord-gps-alertes` parce
 que `wrangler.toml` déclare le binding `DB` sans `database_id`. Le Worker crée
 ses tables au premier appel; aucune commande SQL n'est nécessaire pour
-Sylvain. Le fichier `migrations/0001_init.sql` documente le même schéma.
+Le responsable. Le fichier `migrations/0001_init.sql` documente le même schéma.
 
 ## Activation dans l'app
 
@@ -102,3 +102,9 @@ node --test test/worker.test.mjs
 
 Les tests utilisent un faux D1 SQLite en mémoire : CORS, création, fusion,
 liste géo, abus, validation, anti-spam et retrait par votes.
+
+
+## Version 4 du Worker
+
+- Blocage anonyme d’un signaleur : `POST /v1/reports/:id/block`, empreintes hachées seulement, liste filtrée pour le bloqueur, nettoyage après 365 jours.
+- Migration douce de la contrainte anti-spam pour l’action `block`.

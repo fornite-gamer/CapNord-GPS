@@ -35,12 +35,19 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
 - **Livraison** : liste d'arrêts locale, ordre manuel (monter/descendre), marquer livré,
   optimisation simple (plus proche voisin), itinéraire de tournée réel via OSRM.
 - **Sentiers** : enregistrement de trace GPS locale, distance, export **GPX**.
+- **Préparation Google Play (version 10)** : pages publiques confidentialité,
+  conditions et suppression des données en 8 langues, liens dans l'application,
+  acceptation des conditions avant signalement, blocage d'un signaleur et
+  effacement des données locales. Configuration Bubblewrap/TWA, fiche
+  multilingue et Sécurité des données dans `google-play/` et `android/`.
+  Aucun AAB construit ni compte Play créé; bloquants domaine racine,
+  icônes PNG publiques et environnement Java/Android documentés.
 - **Installable et mise à jour fiable** : manifeste + service worker + icônes,
   version visible en bas de page, bouton de vérification, bannière de mise à jour,
   assets versionnés et réseau d'abord pour le code de l'app. Hors ligne, la coquille
   s'ouvre; la carte, la recherche et les itinéraires demandent Internet
   (pas de cartes du monde hors ligne promises).
-- **Signalements communautaires (version 9, partage actif)** : onglet **Alertes** et bouton ⚠️
+- **Signalements communautaires (version 10, partage actif)** : onglet **Alertes** et bouton ⚠️
   sur la carte; 8 gros boutons rapides — chantier, police, accident, fermeture,
   trafic, danger, véhicule arrêté, météo. Le point (position ou centre de la
   carte) n'est envoyé qu'après consentement explicite; description courte
@@ -48,7 +55,7 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
   véhicule arrêté 1 h, accident 2 h, météo 3 h, danger 4 h, fermeture 24 h,
   chantier 7 jours; prolongation bornée par confirmations). Carte et liste
   près de moi / sur mon trajet (≤ 500 m du tracé) / carte visible,
-  confirmations **encore là / plus là**, signalement d'abus et alerte vocale
+  confirmations **encore là / plus là**, signalement d'abus, blocage d'un signaleur et alerte vocale
   à proximité pendant la navigation. **Le Worker Cloudflare gratuit est
   déployé et son adresse publique est dans `js/config.js` : les signalements
   sont partagés entre automobilistes (modération réactive, expiration
@@ -166,3 +173,7 @@ icônes PNG 192/512/maskable sont donc intégrées en data URI dans
 - `cloudflare/` — Worker + D1 gratuit choisi, tests, schéma et guide de déploiement
 - `supabase/signalements.sql` — ancienne alternative Supabase, non retenue car limite gratuite atteinte
 - `manifest.webmanifest`, `service-worker.js`, `icons/` — installation PWA
+- `confidentialite.html`, `conditions.html`, `suppression-donnees.html`,
+  `legal.css`, `legal.js` — pages légales publiques en 8 langues (brouillon)
+- `google-play/` — préparation, fiche multilingue, Sécurité des données
+- `android/` — configuration Bubblewrap/TWA et modèle assetlinks

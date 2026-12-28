@@ -203,3 +203,29 @@ test("limites séparées : vote, abus et retrait ne bloquent pas la lecture", as
   const removed = await worker.fetch(post(`/v1/reports/${report.id}/delete`, { deviceToken: token(1) }), e);
   assert.equal(removed.status, 200);
 });
+
+
+test("blocage d'un signaleur masque ses signalements pour le bloqueur seulement", async () => {
+  const e = env();
+  const created = await worker.fetch(post("/v1/reports", {
+    type: "hazard", lat: 0, lon: 0, description: "", deviceToken: token(1)
+  }), e);
+  const report = (await created.json()).report;
+  const selfBlock = await worker.fetch(post(`/v1/reports/${report.id}/block`, { deviceToken: token(1) }), e);
+  assert.equal(selfBlock.status, 400);
+  const blocked = await worker.fetch(post(`/v1/reports/${report.id}/block`, { deviceToken: token(2) }), e);
+  assert.equal(blocked.status, 200);
+  assert.equal((await blocked.json()).blocked, true);
+  const listBlocker = await worker.fetch(new Request(
+    "https://capnord.test/v1/reports?lat=0&lon=0&radius_m=5000",
+    { headers: { ...origin, "X-CapNord-Device": token(2) } }
+  ), e);
+  assert.equal((await listBlocker.json()).reports.length, 0);
+  const listOther = await worker.fetch(new Request(
+    "https://capnord.test/v1/reports?lat=0&lon=0&radius_m=5000",
+    { headers: { ...origin, "X-CapNord-Device": token(3) } }
+  ), e);
+  assert.equal((await listOther.json()).reports.length, 1);
+  const health = await worker.fetch(new Request("https://capnord.test/health", { headers: origin }), e);
+  assert.equal((await health.json()).version, 4);
+});

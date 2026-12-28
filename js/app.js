@@ -3,7 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
-  const APP_VERSION = "9";
+  const APP_VERSION = "10";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -49,6 +49,7 @@
     reportVotes: LS.get("reportVotes", {}),
     reportAbuses: LS.get("reportAbuses", {}),
     reportOwnerTokens: LS.get("reportOwnerTokens", {}),
+    reportTermsAccepted: LS.get("reportTermsAccepted", false),
     reportsLoading: false,
     trace: LS.get("trace", []),
     recording: false,
@@ -1086,6 +1087,7 @@
       box.appendChild(makeReportActionButton("removeMine", r, "🗑️ " + t("removeMyReport"), false, false));
     } else {
       box.appendChild(makeReportActionButton("abuse", r, "🚨 " + t("reportAbuse"), false, Boolean(state.reportAbuses[r.id])));
+      box.appendChild(makeReportActionButton("block", r, "🚫 " + t("blockReporter"), false, false));
     }
     return box;
   }
@@ -1263,6 +1265,11 @@
       $("#consentReport").focus();
       return;
     }
+    if (!$("#acceptReportTerms").checked) {
+      status(t("reportTermsRequired"), true);
+      $("#acceptReportTerms").focus();
+      return;
+    }
     const description = $("#reportDescription").value.trim().slice(0, 80);
     setReportButtonsDisabled(true);
     const ownerToken = newOwnerToken();
@@ -1343,16 +1350,19 @@
     }
     if (!backendConfigured()) { status(t("sharingNotActive"), true); return; }
     const path = "/v1/reports/" + encodeURIComponent(report.id) +
-      (action === "abuse" ? "/abuse" : action === "removeMine" ? "/delete" : "/vote");
+      (action === "abuse" ? "/abuse" : action === "block" ? "/block" : action === "removeMine" ? "/delete" : "/vote");
     const ownerToken = state.reportOwnerTokens[report.id] || undefined;
-    const payload = action === "abuse" ?
+    const payload = action === "abuse" || action === "block" ?
       { deviceToken: reportDeviceToken() } :
       action === "removeMine" ?
         { deviceToken: reportDeviceToken(), ownerToken: ownerToken } :
         { vote: action, deviceToken: reportDeviceToken(), ownerToken: ownerToken };
     reportsApi(path, { method: "POST", body: payload }).then((data) => {
       const row = data && data.report;
-      if (action === "abuse") {
+      if (action === "block") {
+        state.communityReports = state.communityReports.filter((x) => String(x.id || x.report_id) !== report.id);
+        status(t("reporterBlocked"));
+      } else if (action === "abuse") {
         state.reportAbuses[report.id] = Date.now();
         LS.set("reportAbuses", state.reportAbuses);
         status(t("abuseThanks"));
@@ -1380,6 +1390,7 @@
       const msg = String(err && err.message || "");
       status(/vote_rate_limited/i.test(msg) ? t("reportVoteRateLimited") :
         /abuse_rate_limited/i.test(msg) ? t("reportAbuseRateLimited") :
+        /block_rate_limited/i.test(msg) ? t("blockRateLimited") :
         /delete_rate_limited/i.test(msg) ? t("reportDeleteRateLimited") :
         /rate_limit|too_many/i.test(msg) ? t("reportRateLimited") : t("reportsError"), true);
     });
@@ -1405,6 +1416,12 @@
     consent.addEventListener("change", () => {
       state.reportConsent = consent.checked;
       LS.set("reportConsent", state.reportConsent);
+    });
+    const terms = $("#acceptReportTerms");
+    terms.checked = Boolean(state.reportTermsAccepted);
+    terms.addEventListener("change", () => {
+      state.reportTermsAccepted = terms.checked;
+      LS.set("reportTermsAccepted", state.reportTermsAccepted);
     });
     $$("#reportPointSeg button").forEach((b) => {
       b.classList.toggle("active", b.dataset.point === state.reportPointSource);
@@ -1638,6 +1655,8 @@
     $$("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
     $$("[data-i18n-ph]").forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
     $$("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
+    const legalLinks = { privacyPolicyLink:"confidentialite.html", termsLink:"conditions.html", reportTermsLink:"conditions.html", dataDeletionLink:"suppression-donnees.html" };
+    Object.keys(legalLinks).forEach((id) => { const el = document.getElementById(id); if (el) el.href = legalLinks[id] + "?lang=" + lang; });
     renderVoiceBtn();
     renderPoiChips();
     renderPlaces();
@@ -1703,6 +1722,12 @@
     return false;
   }
   $("#checkUpdateBtn").addEventListener("click", () => checkForUpdate(true));
+  $("#clearLocalDataBtn").addEventListener("click", () => {
+    if (!window.confirm(t("clearLocalConfirm"))) return;
+    Object.keys(localStorage).filter((k) => k.startsWith("capnord.")).forEach((k) => localStorage.removeItem(k));
+    status(t("localDataCleared"));
+    setTimeout(() => location.reload(), 700);
+  });
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker.addEventListener("controllerchange", () => {

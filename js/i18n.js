@@ -508,3 +508,62 @@ window.CAPNORD_LANGS = [ {code:'fr',label:'Français',speech:'fr-CA'}, {code:'en
     if (window.CAPNORD_I18N[code]) Object.assign(window.CAPNORD_I18N[code], extra[code]);
   });
 })();
+
+
+/* Version 10 — préparation Google Play : liens légaux, conditions UGC,
+   blocage d'un signaleur et effacement des données locales. */
+(function () {
+  const extra = {
+    fr: { privacyPolicy:"Politique de confidentialité", termsOfUse:"Conditions d’utilisation", dataDeletion:"Suppression des données",
+      reportTerms:"J’accepte les conditions : signalement honnête seulement, aucun faux signalement, aucune donnée personnelle ni contenu offensant.",
+      reportTermsRequired:"Accepte d’abord les conditions des signalements.", blockReporter:"Bloquer ce signaleur", reporterBlocked:"Signaleur bloqué. Ses signalements ne s’afficheront plus.",
+      blockRateLimited:"Limite de blocages atteinte pour cette heure.", clearLocalData:"Effacer mes données locales",
+      clearLocalConfirm:"Effacer favoris, historique, arrêts, trace, langue, voix, signalements locaux et jetons de retrait de cet appareil? Retire d’abord tes signalements partagés si tu veux les supprimer.",
+      localDataCleared:"Données locales effacées." },
+    en: { privacyPolicy:"Privacy policy", termsOfUse:"Terms of use", dataDeletion:"Data deletion",
+      reportTerms:"I accept the terms: honest reports only, no false reports, personal data or offensive content.",
+      reportTermsRequired:"Accept the report terms first.", blockReporter:"Block this reporter", reporterBlocked:"Reporter blocked. Their reports will no longer appear.",
+      blockRateLimited:"Block limit reached for this hour.", clearLocalData:"Clear my local data",
+      clearLocalConfirm:"Clear favourites, history, stops, track, language, voice, local reports and removal tokens from this device? Remove your shared reports first if you want them deleted.",
+      localDataCleared:"Local data cleared." },
+    es: { privacyPolicy:"Privacidad", termsOfUse:"Condiciones de uso", dataDeletion:"Eliminación de datos",
+      reportTerms:"Acepto las condiciones: solo avisos honestos, sin avisos falsos, datos personales ni contenido ofensivo.",
+      reportTermsRequired:"Acepta primero las condiciones de avisos.", blockReporter:"Bloquear a quien reporta", reporterBlocked:"Persona bloqueada. Sus avisos ya no aparecerán.",
+      blockRateLimited:"Límite de bloqueos alcanzado esta hora.", clearLocalData:"Borrar mis datos locales",
+      clearLocalConfirm:"¿Borrar favoritos, historial, paradas, traza, idioma, voz, avisos locales y tokens de este dispositivo? Retira antes tus avisos compartidos si quieres eliminarlos.",
+      localDataCleared:"Datos locales borrados." },
+    pt: { privacyPolicy:"Privacidade", termsOfUse:"Condições de utilização", dataDeletion:"Eliminação de dados",
+      reportTerms:"Aceito as condições: só alertas honestos, sem alertas falsos, dados pessoais ou conteúdo ofensivo.",
+      reportTermsRequired:"Aceita primeiro as condições dos alertas.", blockReporter:"Bloquear quem reporta", reporterBlocked:"Pessoa bloqueada. Os seus alertas deixarão de aparecer.",
+      blockRateLimited:"Limite de bloqueios atingido nesta hora.", clearLocalData:"Apagar os meus dados locais",
+      clearLocalConfirm:"Apagar favoritos, histórico, paragens, traço, idioma, voz, alertas locais e tokens deste aparelho? Remove primeiro os alertas partilhados se os queres eliminar.",
+      localDataCleared:"Dados locais apagados." },
+    de: { privacyPolicy:"Datenschutz", termsOfUse:"Nutzungsbedingungen", dataDeletion:"Datenlöschung",
+      reportTerms:"Ich akzeptiere die Bedingungen: nur ehrliche Meldungen, keine falschen Meldungen, Personendaten oder beleidigenden Inhalte.",
+      reportTermsRequired:"Akzeptiere zuerst die Meldebedingungen.", blockReporter:"Diesen Melder blockieren", reporterBlocked:"Melder blockiert. Seine Meldungen erscheinen nicht mehr.",
+      blockRateLimited:"Blockierlimit für diese Stunde erreicht.", clearLocalData:"Meine lokalen Daten löschen",
+      clearLocalConfirm:"Favoriten, Verlauf, Stopps, Spur, Sprache, Stimme, lokale Meldungen und Tokens auf diesem Gerät löschen? Entferne zuerst geteilte Meldungen, wenn sie gelöscht werden sollen.",
+      localDataCleared:"Lokale Daten gelöscht." },
+    it: { privacyPolicy:"Privacy", termsOfUse:"Condizioni d’uso", dataDeletion:"Eliminazione dei dati",
+      reportTerms:"Accetto le condizioni: solo segnalazioni oneste, nessuna falsa segnalazione, dato personale o contenuto offensivo.",
+      reportTermsRequired:"Accetta prima le condizioni delle segnalazioni.", blockReporter:"Blocca chi segnala", reporterBlocked:"Persona bloccata. Le sue segnalazioni non appariranno più.",
+      blockRateLimited:"Limite di blocchi raggiunto per quest’ora.", clearLocalData:"Cancella i miei dati locali",
+      clearLocalConfirm:"Cancellare preferiti, cronologia, fermate, traccia, lingua, voce, segnalazioni locali e token da questo dispositivo? Rimuovi prima le segnalazioni condivise se vuoi eliminarle.",
+      localDataCleared:"Dati locali cancellati." },
+    nl: { privacyPolicy:"Privacy", termsOfUse:"Gebruiksvoorwaarden", dataDeletion:"Gegevens verwijderen",
+      reportTerms:"Ik aanvaard de voorwaarden: alleen eerlijke meldingen, geen valse meldingen, persoonsgegevens of beledigende inhoud.",
+      reportTermsRequired:"Aanvaard eerst de meldvoorwaarden.", blockReporter:"Deze melder blokkeren", reporterBlocked:"Melder geblokkeerd. Zijn meldingen verschijnen niet meer.",
+      blockRateLimited:"Blokkeerlimiet voor dit uur bereikt.", clearLocalData:"Mijn lokale gegevens wissen",
+      clearLocalConfirm:"Favorieten, geschiedenis, stops, spoor, taal, stem, lokale meldingen en tokens op dit apparaat wissen? Verwijder eerst gedeelde meldingen als je ze wilt verwijderen.",
+      localDataCleared:"Lokale gegevens gewist." },
+    zh: { privacyPolicy:"隐私政策", termsOfUse:"使用条款", dataDeletion:"删除数据",
+      reportTerms:"我接受条款：只发布诚实报告，不发布虚假报告、个人数据或冒犯性内容。",
+      reportTermsRequired:"请先接受报告条款。", blockReporter:"屏蔽此报告者", reporterBlocked:"已屏蔽报告者。其报告将不再显示。",
+      blockRateLimited:"本小时屏蔽已达上限。", clearLocalData:"清除我的本地数据",
+      clearLocalConfirm:"清除此设备上的收藏、历史、停靠点、轨迹、语言、语音、本地报告和移除令牌吗？如要删除共享报告，请先移除它们。",
+      localDataCleared:"本地数据已清除。" }
+  };
+  Object.keys(extra).forEach(function (code) {
+    if (window.CAPNORD_I18N[code]) Object.assign(window.CAPNORD_I18N[code], extra[code]);
+  });
+})();

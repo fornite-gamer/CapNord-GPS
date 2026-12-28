@@ -14,7 +14,7 @@ export const REPORT_TYPES = {
   stopped: 60,
   weather: 180
 };
-const RATE_LIMITS = { create: 12, vote: 120, abuse: 30, delete: 60 };
+const RATE_LIMITS = { create: 12, vote: 120, abuse: 30, delete: 60, block: 60 };
 const DEFAULT_ORIGIN = "https://fornite-gamer.github.io";
 const MAX_BODY_BYTES = 2048;
 const schemaPromises = new WeakMap();
@@ -55,10 +55,16 @@ const SCHEMA = [
      created_at INTEGER NOT NULL,
      PRIMARY KEY (report_id, actor_hash)
    )`,
+  `CREATE TABLE IF NOT EXISTS community_report_blocks (
+     blocker_hash TEXT NOT NULL,
+     blocked_creator_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (blocker_hash, blocked_creator_hash)
+   )`,
   `CREATE TABLE IF NOT EXISTS community_report_rate_events (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      actor_hash TEXT NOT NULL,
-     action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete')),
+     action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete','block')),
      created_at INTEGER NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS capnord_moderation_log (
@@ -78,8 +84,31 @@ const SCHEMA = [
 
 export function ensureSchema(db) {
   if (!schemaPromises.has(db)) {
-    schemaPromises.set(db, db.batch(SCHEMA.map((sql) => db.prepare(sql)))
-      .catch((err) => { schemaPromises.delete(db); throw err; }));
+    const ready = (async () => {
+      await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
+      // Migration douce : les anciennes bases n'autorisaient pas l'action
+      // anti-spam "block". Recréer seulement cette table technique si requis.
+      const row = await db.prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'community_report_rate_events'"
+      ).first();
+      if (row && !String(row.sql || "").includes("'block'")) {
+        await db.batch([
+          db.prepare(`CREATE TABLE community_report_rate_events_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor_hash TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete','block')),
+            created_at INTEGER NOT NULL
+          )`),
+          db.prepare(`INSERT INTO community_report_rate_events_new (id, actor_hash, action, created_at)
+            SELECT id, actor_hash, action, created_at FROM community_report_rate_events`),
+          db.prepare("DROP TABLE community_report_rate_events"),
+          db.prepare("ALTER TABLE community_report_rate_events_new RENAME TO community_report_rate_events"),
+          db.prepare(`CREATE INDEX IF NOT EXISTS community_report_rate_idx
+            ON community_report_rate_events (actor_hash, action, created_at DESC)`)
+        ]);
+      }
+    })();
+    schemaPromises.set(db, ready.catch((err) => { schemaPromises.delete(db); throw err; }));
   }
   return schemaPromises.get(db);
 }
@@ -266,9 +295,13 @@ async function listReports(request, env, url) {
     FROM community_reports r
     WHERE r.status = 'active' AND r.expires_at > ?
       AND r.lat BETWEEN ? AND ? AND r.lon BETWEEN ? AND ?
+      AND NOT EXISTS (
+        SELECT 1 FROM community_report_blocks b
+        WHERE b.blocker_hash = ? AND b.blocked_creator_hash = r.creator_hash
+      )
     ORDER BY r.created_at DESC
     LIMIT 500
-  `).bind(actor, actor, Date.now(), box.minLat, box.maxLat, box.minLon, box.maxLon).all();
+  `).bind(actor, actor, Date.now(), box.minLat, box.maxLat, box.minLon, box.maxLon, actor).all();
   const reports = (result.results || [])
     .map((row) => ({ row, distance: distanceM(lat, lon, row.lat, row.lon) }))
     .filter((x) => x.distance <= radius)
@@ -432,12 +465,30 @@ async function abuseReport(request, env, id) {
   return json(request, env, 200, { report: { id, status, abuse_count: count } });
 }
 
+async function blockReporter(request, env, id) {
+  let body;
+  try { body = await readJson(request); }
+  catch (e) { return fail(request, env, e.message === "body_too_large" ? 413 : 400, e.message); }
+  if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  const now = Date.now();
+  const actor = await actorHash(request, env, body.deviceToken);
+  if (!await checkRate(env, actor, "block", now)) return fail(request, env, 429, "block_rate_limited");
+  const report = await env.DB.prepare("SELECT * FROM community_reports WHERE id = ?").bind(id).first();
+  if (!report) return fail(request, env, 404, "report_not_found");
+  if (report.creator_hash === actor) return fail(request, env, 400, "cannot_block_self");
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO community_report_blocks (blocker_hash, blocked_creator_hash, created_at) VALUES (?, ?, ?)"
+  ).bind(actor, report.creator_hash, now).run();
+  return json(request, env, 200, { blocked: true, report: { id, status: report.status } });
+}
+
 export async function cleanup(env, now = Date.now()) {
   await ensureSchema(env.DB);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM community_report_rate_events WHERE created_at < ?").bind(now - 7 * 86400000),
     env.DB.prepare("DELETE FROM community_reports WHERE expires_at < ?").bind(now - 30 * 86400000),
-    env.DB.prepare("DELETE FROM capnord_moderation_log WHERE created_at < ?").bind(now - 90 * 86400000)
+    env.DB.prepare("DELETE FROM capnord_moderation_log WHERE created_at < ?").bind(now - 90 * 86400000),
+    env.DB.prepare("DELETE FROM community_report_blocks WHERE created_at < ?").bind(now - 365 * 86400000)
   ]);
 }
 
@@ -454,7 +505,7 @@ export default {
     try {
       await ensureSchema(env.DB);
       if (request.method === "GET" && url.pathname === "/health") {
-        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 3 });
+        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 4 });
       }
       if (request.method === "GET" && url.pathname === "/v1/reports") return listReports(request, env, url);
       if (request.method === "POST" && url.pathname === "/v1/reports") return createReport(request, env);
@@ -464,6 +515,8 @@ export default {
       if (request.method === "POST" && del) return deleteReport(request, env, del[1]);
       const abuse = url.pathname.match(/^\/v1\/reports\/([A-Za-z0-9-]{8,64})\/abuse$/);
       if (request.method === "POST" && abuse) return abuseReport(request, env, abuse[1]);
+      const block = url.pathname.match(/^\/v1\/reports\/([A-Za-z0-9-]{8,64})\/block$/);
+      if (request.method === "POST" && block) return blockReporter(request, env, block[1]);
       return fail(request, env, 404, "not_found");
     } catch (err) {
       return fail(request, env, 500, "server_error");
