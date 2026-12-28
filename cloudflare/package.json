@@ -1,0 +1,1 @@
+{"devDependencies":{"wrangler":"^4.45.0"},"name":"capnord-gps-alertes","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev","test":"node --test test/worker.test.mjs"},"type":"module","version":"1.0.0"}

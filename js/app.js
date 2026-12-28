@@ -3,7 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
-  const APP_VERSION = "5";
+  const APP_VERSION = "6";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -836,9 +836,10 @@
   $("#layersClose").addEventListener("click", () => { $("#layersPanel").hidden = true; });
 
   /* ---------- Signalements communautaires ----------
-     Avant activation Supabase : signalements privés sur l'appareil seulement.
-     Après activation : RPC Supabase bornées, aucun courriel, aucun suivi continu.
-     Le point n'est envoyé qu'après consentement explicite et un toucher. */
+     Avant activation Cloudflare : signalements privés sur l'appareil seulement.
+     Après activation : API Cloudflare Worker + D1 bornée, aucun courriel,
+     aucun suivi continu. Le point n'est envoyé qu'après consentement
+     explicite et un toucher. */
   const REPORT_TYPES = {
     construction: { icon: "🚧", label: "reportConstruction", expiryMin: 7 * 24 * 60, voiceM: 1000 },
     police: { icon: "🚔", label: "reportPolice", expiryMin: 45, voiceM: 800 },
@@ -864,29 +865,29 @@
   }
   function backendConfig() {
     const c = window.CAPNORD_CONFIG || {};
-    const url = String(c.supabaseUrl || "").trim().replace(/\/+$/, "");
-    const key = String(c.supabasePublishableKey || "").trim();
-    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url) || !key || key.startsWith("sb_secret_")) return null;
-    return { url: url, key: key };
+    const url = String(c.reportsApiUrl || "").trim().replace(/\/+$/, "");
+    // Seulement l'origine HTTPS publique du Worker; aucun secret côté app.
+    if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(url)) return null;
+    return { url: url };
   }
   function backendConfigured() { return Boolean(backendConfig()); }
-  function supabaseRpc(name, payload) {
+  function reportsApi(path, options) {
     const c = backendConfig();
     if (!c) return Promise.reject(new Error("backend_not_configured"));
-    return fetch(c.url + "/rest/v1/rpc/" + name, {
-      method: "POST",
-      headers: {
-        "apikey": c.key,
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-      },
-      body: JSON.stringify(payload || {})
+    const opts = options || {};
+    return fetch(c.url + path, {
+      method: opts.method || "GET",
+      headers: Object.assign({
+        "Accept": "application/json",
+        "X-CapNord-Device": reportDeviceToken()
+      }, opts.body ? { "Content-Type": "application/json" } : {}),
+      body: opts.body ? JSON.stringify(opts.body) : undefined
     }).then(async (res) => {
       const text = await res.text();
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch (e) {}
       if (!res.ok) {
-        const msg = (data && (data.message || data.hint || data.code)) || ("HTTP " + res.status);
+        const msg = (data && (data.error || data.message || data.code)) || ("HTTP " + res.status);
         throw new Error(String(msg).slice(0, 240));
       }
       return data;
@@ -1126,13 +1127,14 @@
     const seq = ++reportsFetchSeq;
     state.reportsLoading = true;
     renderReports();
-    return supabaseRpc("list_community_reports", {
-      p_lat: Math.round(q.center.lat * 1000) / 1000,
-      p_lon: Math.round(q.center.lon * 1000) / 1000,
-      p_radius_m: Math.round(q.radius),
-      p_limit: 200,
-      p_device_token: reportDeviceToken()
-    }).then((rows) => {
+    const params = new URLSearchParams({
+      lat: String(Math.round(q.center.lat * 1000) / 1000),
+      lon: String(Math.round(q.center.lon * 1000) / 1000),
+      radius_m: String(Math.round(q.radius)),
+      limit: "200"
+    });
+    return reportsApi("/v1/reports?" + params.toString()).then((data) => {
+      const rows = data && data.reports;
       if (seq !== reportsFetchSeq) return state.communityReports;
       state.communityReports = Array.isArray(rows) ? rows : [];
       lastReportsFetchAt = Date.now();
@@ -1181,14 +1183,17 @@
     setReportButtonsDisabled(true);
     getReportPoint().then((point) => {
       if (backendConfigured()) {
-        return supabaseRpc("create_community_report", {
-          p_type: type,
-          p_lat: Math.round(point.lat * 100000) / 100000,
-          p_lon: Math.round(point.lon * 100000) / 100000,
-          p_description: description,
-          p_device_token: reportDeviceToken()
-        }).then((rows) => {
-          const row = Array.isArray(rows) ? rows[0] : rows;
+        return reportsApi("/v1/reports", {
+          method: "POST",
+          body: {
+            type: type,
+            lat: Math.round(point.lat * 100000) / 100000,
+            lon: Math.round(point.lon * 100000) / 100000,
+            description: description,
+            deviceToken: reportDeviceToken()
+          }
+        }).then((data) => {
+          const row = data && data.report;
           const report = normalizeReport(row, "shared");
           if (report) {
             state.communityReports = [report].concat(state.communityReports.filter((r) => r.id !== report.id));
@@ -1246,12 +1251,13 @@
       return;
     }
     if (!backendConfigured()) { status(t("sharingNotActive"), true); return; }
-    const rpc = action === "abuse" ? "report_community_abuse" : "vote_community_report";
+    const path = "/v1/reports/" + encodeURIComponent(report.id) +
+      (action === "abuse" ? "/abuse" : "/vote");
     const payload = action === "abuse" ?
-      { p_report_id: report.id, p_device_token: reportDeviceToken() } :
-      { p_report_id: report.id, p_vote: action, p_device_token: reportDeviceToken() };
-    supabaseRpc(rpc, payload).then((rows) => {
-      const row = Array.isArray(rows) ? rows[0] : rows;
+      { deviceToken: reportDeviceToken() } :
+      { vote: action, deviceToken: reportDeviceToken() };
+    reportsApi(path, { method: "POST", body: payload }).then((data) => {
+      const row = data && data.report;
       if (action === "abuse") {
         state.reportAbuses[report.id] = Date.now();
         LS.set("reportAbuses", state.reportAbuses);

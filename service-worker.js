@@ -1,16 +1,16 @@
 "use strict";
-/* CapNord GPS v5 — coquille hors ligne et mises à jour fiables.
+/* CapNord GPS v6 — coquille hors ligne et mises à jour fiables.
    Les fichiers de l'app sont demandés au réseau d'abord afin qu'une PWA
    installée ne reste pas coincée sur un ancien JavaScript. Le cache ne sert
    que de repli hors ligne. Tuiles et APIs restent toujours au réseau. */
-const CACHE = "capnord-gps-v5";
+const CACHE = "capnord-gps-v6";
 const SHELL = [
   "./",
   "./index.html",
-  "./css/app.css?v=5",
-  "./js/config.js?v=5",
-  "./js/app.js?v=5",
-  "./js/i18n.js?v=5",
+  "./css/app.css?v=6",
+  "./js/config.js?v=6",
+  "./js/app.js?v=6",
+  "./js/i18n.js?v=6",
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css",
@@ -43,7 +43,7 @@ function isLiveApi(url) {
     url.hostname === "photon.komoot.io" ||
     url.hostname === "routing.openstreetmap.de" ||
     url.hostname === "overpass-api.de" ||
-    url.hostname.endsWith(".supabase.co");
+    url.hostname.endsWith(".workers.dev");
 }
 
 self.addEventListener("fetch", (e) => {

@@ -1,0 +1,17 @@
+name = "capnord-gps-alertes"
+main = "src/index.js"
+compatibility_date = "2026-12-27"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGIN = "https://fornite-gamer.github.io"
+
+# Aucun database_id à copier : Wrangler provisionne D1 automatiquement
+# au premier déploiement (dashboard GitHub ou `wrangler deploy`).
+[[d1_databases]]
+binding = "DB"
+database_name = "capnord-gps-alertes"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["17 3 * * *"]
