@@ -3,7 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
-  const APP_VERSION = "3";
+  const APP_VERSION = "4";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -41,6 +41,13 @@
     history: LS.get("history", []),
     stops: LS.get("stops", []),
     reports: LS.get("reports", []),
+    communityReports: [],
+    reportConsent: LS.get("reportConsent", false),
+    reportPointSource: LS.get("reportPointSource", "me"),
+    reportScope: LS.get("reportScope", "near"),
+    reportVotes: LS.get("reportVotes", {}),
+    reportAbuses: LS.get("reportAbuses", {}),
+    reportsLoading: false,
     trace: LS.get("trace", []),
     recording: false,
     sharing: false,
@@ -145,6 +152,8 @@
     meMarker.bindPopup(info);
     if (state.follow || state.navigating) map.panTo(ll);
     if (state.recording) recordPoint(state.me);
+    checkReportVoiceAlerts();
+    maybeRefreshReportsForMovement();
     if (state.navigating) navigationTick();
     return info;
   }
@@ -654,7 +663,7 @@
     return fetchRoute([state.me, state.dest], true)
       .then((routes) => {
         state.routes = routes; state.routeIdx = 0; state.lastSpokenStep = -1;
-        drawRoute(); renderRoute();
+        drawRoute(); renderRoute(); fetchReports(false);
         status("🧭 " + t("routeReady") + " · " + fmtDur(routes[0].duration) + " · " + fmtDist(routes[0].distance));
       })
       .catch(() => status(t("routeError"), true));
@@ -729,7 +738,7 @@
     $("#navBanner").hidden = false;
     $("#startBtn").hidden = true;
     $("#stopBtn").hidden = false;
-    status("🧭 " + t("navigating"));
+    status("🧭 " + t("navigating")); fetchReports(false);
     if (state.me) { map.setView([state.me.lat, state.me.lon], Math.max(map.getZoom(), 16)); navigationTick(); }
     const first = state.routes[state.routeIdx]._steps && state.routes[state.routeIdx]._steps[1];
     if (first) speak(stepText(first));
@@ -826,25 +835,506 @@
   });
   $("#layersClose").addEventListener("click", () => { $("#layersPanel").hidden = true; });
 
-  /* ---------- Signalements locaux (non vérifiés) ---------- */
-  const REPORT_ICONS = { construction: "🚧", closure: "⛔", accident: "💥", police: "🚔", hazard: "⚠️" };
-  function renderReports() {
-    reportLayer.clearLayers();
-    state.reports.forEach((r) => {
-      const icon = L.divIcon({ className: "", html: '<div class="poi-icon report-icon">' + (REPORT_ICONS[r.type] || "⚠️") + "</div>", iconSize: [32, 32], iconAnchor: [16, 16] });
-      L.marker([r.lat, r.lon], { icon: icon }).addTo(reportLayer)
-        .bindPopup("<strong>" + escapeHtml(t("report" + r.type[0].toUpperCase() + r.type.slice(1))) + "</strong><br>" +
-                   escapeHtml(t("reportSaved")) + "<br>" + new Date(r.at).toLocaleString(speechLang()));
+  /* ---------- Signalements communautaires ----------
+     Avant activation Supabase : signalements privés sur l'appareil seulement.
+     Après activation : RPC Supabase bornées, aucun courriel, aucun suivi continu.
+     Le point n'est envoyé qu'après consentement explicite et un toucher. */
+  const REPORT_TYPES = {
+    construction: { icon: "🚧", label: "reportConstruction", expiryMin: 7 * 24 * 60, voiceM: 1000 },
+    police: { icon: "🚔", label: "reportPolice", expiryMin: 45, voiceM: 800 },
+    accident: { icon: "💥", label: "reportAccident", expiryMin: 120, voiceM: 700 },
+    closure: { icon: "⛔", label: "reportClosure", expiryMin: 24 * 60, voiceM: 1000 },
+    traffic: { icon: "🚗", label: "reportTraffic", expiryMin: 45, voiceM: 800 },
+    hazard: { icon: "⚠️", label: "reportHazard", expiryMin: 240, voiceM: 700 },
+    stopped: { icon: "🛑", label: "reportStopped", expiryMin: 60, voiceM: 600 },
+    weather: { icon: "🌧️", label: "reportWeather", expiryMin: 180, voiceM: 800 }
+  };
+  const REPORT_ICONS = Object.fromEntries(Object.entries(REPORT_TYPES).map(([k, v]) => [k, v.icon]));
+  const spokenReportIds = new Set();
+  let lastReportsFetchAt = 0, lastReportsFetchCenter = null, reportsFetchSeq = 0;
+
+  function reportDeviceToken() {
+    let token = LS.get("reportDeviceToken", "");
+    if (!token || String(token).length < 16) {
+      token = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
+        "capnord-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      LS.set("reportDeviceToken", token);
+    }
+    return token;
+  }
+  function backendConfig() {
+    const c = window.CAPNORD_CONFIG || {};
+    const url = String(c.supabaseUrl || "").trim().replace(/\/+$/, "");
+    const key = String(c.supabasePublishableKey || "").trim();
+    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url) || !key || key.startsWith("sb_secret_")) return null;
+    return { url: url, key: key };
+  }
+  function backendConfigured() { return Boolean(backendConfig()); }
+  function supabaseRpc(name, payload) {
+    const c = backendConfig();
+    if (!c) return Promise.reject(new Error("backend_not_configured"));
+    return fetch(c.url + "/rest/v1/rpc/" + name, {
+      method: "POST",
+      headers: {
+        "apikey": c.key,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify(payload || {})
+    }).then(async (res) => {
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) {}
+      if (!res.ok) {
+        const msg = (data && (data.message || data.hint || data.code)) || ("HTTP " + res.status);
+        throw new Error(String(msg).slice(0, 240));
+      }
+      return data;
     });
   }
-  $$("#reportBtns button").forEach((b) => b.addEventListener("click", () => {
-    const c = state.me ? { lat: state.me.lat, lon: state.me.lon } : map.getCenter();
-    state.reports.push({ type: b.dataset.report, lat: c.lat, lon: c.lng || c.lon, at: Date.now() });
-    state.reports = state.reports.slice(-50);
-    LS.set("reports", state.reports);
+  function normalizeReport(r, source) {
+    if (!r || !REPORT_TYPES[r.type]) return null;
+    const lat = Number(r.lat), lon = Number(r.lon);
+    if (!isFinite(lat) || !isFinite(lon)) return null;
+    const created = Number(r.created_at_ms || (r.created_at ? Date.parse(r.created_at) : r.at) || Date.now());
+    const expiryMs = REPORT_TYPES[r.type].expiryMin * 60000;
+    const expires = Number(r.expires_at_ms || (r.expires_at ? Date.parse(r.expires_at) : r.expires) || (created + expiryMs));
+    return {
+      id: String(r.id || r.report_id || ("local-" + created + "-" + Math.random().toString(36).slice(2, 8))),
+      type: r.type, lat: lat, lon: lon,
+      description: String(r.description || "").slice(0, 80),
+      created_at: created, expires_at: expires,
+      still_count: Number(r.still_count || 0), gone_count: Number(r.gone_count || 0),
+      abuse_count: Number(r.abuse_count || 0),
+      my_vote: r.my_vote || state.reportVotes[String(r.id || r.report_id || "")] || null,
+      source: source || r.source || "local",
+      merged: Boolean(r.merged)
+    };
+  }
+  function pruneLocalReports() {
+    const now = Date.now();
+    const before = state.reports.length;
+    state.reports = (state.reports || []).map((r) => normalizeReport(r, "local"))
+      .filter((r) => r && r.expires_at > now).slice(-100);
+    if (state.reports.length !== before) LS.set("reports", state.reports);
+    return state.reports;
+  }
+  function allReports() {
+    const byId = new Map();
+    pruneLocalReports().forEach((r) => byId.set(r.id, r));
+    (state.communityReports || []).map((r) => normalizeReport(r, "shared"))
+      .filter((r) => r && r.expires_at > Date.now())
+      .forEach((r) => byId.set(r.id, r));
+    return Array.from(byId.values());
+  }
+  function pointSegmentDistance(p, a, b) {
+    const rad = Math.PI / 180, kx = 6371000 * Math.cos(p.lat * rad) * rad, ky = 6371000 * rad;
+    const px = p.lon * kx, py = p.lat * ky, ax = a.lon * kx, ay = a.lat * ky;
+    const bx = b.lon * kx, by = b.lat * ky;
+    const dx = bx - ax, dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let u = len2 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+    u = Math.max(0, Math.min(1, u));
+    return Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+  }
+  function routeDistance(report) {
+    const route = state.routes[state.routeIdx];
+    if (!route || !route.geometry || !route.geometry.coordinates || route.geometry.coordinates.length < 2) return null;
+    const coords = route.geometry.coordinates;
+    let best = Infinity;
+    const step = coords.length > 1200 ? 2 : 1;
+    for (let i = 0; i < coords.length - step; i += step) {
+      const d = pointSegmentDistance(report,
+        { lat: coords[i][1], lon: coords[i][0] },
+        { lat: coords[i + step][1], lon: coords[i + step][0] });
+      if (d < best) best = d;
+      if (best < 20) break;
+    }
+    return best;
+  }
+  function reportDistances(r) {
+    const mc = map.getCenter();
+    const nearPoint = state.me || { lat: mc.lat, lon: mc.lng };
+    return {
+      fromMe: state.me ? haversine(state.me, r) : null,
+      fromNear: haversine(nearPoint, r),
+      fromRoute: routeDistance(r),
+      inMap: map.getBounds().contains([r.lat, r.lon])
+    };
+  }
+  function filteredReports() {
+    const rows = allReports().map((r) => ({ report: r, dist: reportDistances(r) }));
+    let out = rows;
+    if (state.reportScope === "route") {
+      out = rows.filter((x) => x.dist.fromRoute != null && x.dist.fromRoute <= 500);
+      out.sort((a, b) => (a.dist.fromRoute - b.dist.fromRoute) || (a.dist.fromNear - b.dist.fromNear));
+    } else if (state.reportScope === "map") {
+      out = rows.filter((x) => x.dist.inMap);
+      out.sort((a, b) => a.dist.fromNear - b.dist.fromNear);
+    } else {
+      out = rows.filter((x) => x.dist.fromNear <= 25000);
+      out.sort((a, b) => a.dist.fromNear - b.dist.fromNear);
+    }
+    return out;
+  }
+  function formatAge(ms) {
+    const mins = Math.max(0, Math.round(ms / 60000));
+    if (mins < 1) return t("justNow");
+    if (mins < 60) return t("agoMinutes", { n: mins });
+    return t("agoHours", { n: Math.round(mins / 60) });
+  }
+  function formatExpiry(report) {
+    const ms = report.expires_at - Date.now();
+    if (ms <= 0) return t("gone");
+    const mins = Math.ceil(ms / 60000);
+    if (mins < 60) return t("expiresIn", { d: t("inMinutes", { n: mins }) });
+    if (mins <= 48 * 60) return t("expiresIn", { d: t("inHours", { n: Math.round(mins / 60) }) });
+    return t("expiresIn", { d: new Date(report.expires_at).toLocaleDateString(speechLang()) });
+  }
+  function reportMeta(r, dist) {
+    const parts = [formatAge(Date.now() - r.created_at), formatExpiry(r)];
+    if (dist.fromMe != null) parts.unshift(t("distanceAway", { d: fmtDist(dist.fromMe) }));
+    if (dist.fromRoute != null && state.routes.length) parts.push(t("onRoute") + " · " + fmtDist(dist.fromRoute));
+    parts.push(t("confirmations", { n: r.still_count || 0 }));
+    return parts.join(" · ");
+  }
+  function makeReportActionButton(action, report, label, selected, disabled) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn" + (selected ? " selected" : "");
+    b.textContent = label;
+    b.disabled = Boolean(disabled);
+    b.addEventListener("click", () => handleReportAction(action, report));
+    return b;
+  }
+  function reportActionsElement(r) {
+    const box = document.createElement("div");
+    box.className = "report-actions";
+    const myVote = r.my_vote || state.reportVotes[r.id];
+    box.appendChild(makeReportActionButton("still", r, "✅ " + t("stillThere"), myVote === "still", false));
+    box.appendChild(makeReportActionButton("gone", r, "❌ " + t("gone"), myVote === "gone", false));
+    if (r.source === "local") {
+      box.appendChild(makeReportActionButton("delete", r, "🗑️ " + t("deleteReport"), false, false));
+    } else {
+      box.appendChild(makeReportActionButton("abuse", r, "🚨 " + t("reportAbuse"), false, Boolean(state.reportAbuses[r.id])));
+    }
+    return box;
+  }
+  function renderReportsBackendStatus() {
+    const box = $("#reportsBackendStatus");
+    if (!box) return;
+    const active = backendConfigured();
+    box.className = "card report-status" + (active ? " active" : "");
+    box.textContent = (active ? "🌐 " : "🔒 ") + t(active ? "sharingActive" : "sharingNotActive");
+  }
+  function renderReports() {
+    renderReportsBackendStatus();
+    reportLayer.clearLayers();
+    const rows = filteredReports();
+    rows.forEach(({ report: r, dist }) => {
+      const meta = REPORT_TYPES[r.type];
+      const icon = L.divIcon({ className: "", html: '<div class="poi-icon report-icon">' + meta.icon + "</div>", iconSize: [34, 34], iconAnchor: [17, 17] });
+      const popup = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = meta.icon + " " + t(meta.label);
+      popup.appendChild(title);
+      const metaEl = document.createElement("div");
+      metaEl.textContent = reportMeta(r, dist) + " · " + t(r.source === "local" ? "localPrivateReports" : "sharedReport");
+      popup.appendChild(metaEl);
+      if (r.description) {
+        const d = document.createElement("div");
+        d.textContent = r.description;
+        popup.appendChild(d);
+      }
+      popup.appendChild(reportActionsElement(r));
+      L.marker([r.lat, r.lon], { icon: icon }).addTo(reportLayer).bindPopup(popup);
+    });
+
+    const list = $("#reportsList");
+    if (!list) return;
+    list.innerHTML = "";
+    if (state.reportsLoading) {
+      const li = document.createElement("li");
+      li.className = "loading";
+      li.textContent = t("reportsLoading");
+      list.appendChild(li);
+    }
+    if (state.reportScope === "route" && !state.routes.length) {
+      const li = document.createElement("li");
+      li.textContent = t("needRouteForReports");
+      list.appendChild(li);
+      return;
+    }
+    if (!rows.length && !state.reportsLoading) {
+      const li = document.createElement("li");
+      li.textContent = t("noReports");
+      list.appendChild(li);
+      return;
+    }
+    rows.forEach(({ report: r, dist }) => {
+      const meta = REPORT_TYPES[r.type];
+      const li = document.createElement("li");
+      const head = document.createElement("div");
+      head.className = "report-head";
+      const title = document.createElement("span");
+      title.className = "report-title";
+      title.textContent = meta.icon + " " + t(meta.label);
+      const badge = document.createElement("span");
+      badge.className = "report-badge" + (r.source === "local" ? " local" : "");
+      badge.textContent = t(r.source === "local" ? "localPrivateReports" : "sharedReport");
+      head.appendChild(title); head.appendChild(badge);
+      li.appendChild(head);
+      const metaEl = document.createElement("div");
+      metaEl.className = "report-meta";
+      metaEl.textContent = reportMeta(r, dist);
+      li.appendChild(metaEl);
+      if (r.description) {
+        const d = document.createElement("div");
+        d.className = "report-desc";
+        d.textContent = r.description;
+        li.appendChild(d);
+      }
+      li.appendChild(reportActionsElement(r));
+      li.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        map.setView([r.lat, r.lon], Math.max(map.getZoom(), 15));
+      });
+      list.appendChild(li);
+    });
+  }
+  function reportsQueryCenterAndRadius() {
+    const route = state.routes[state.routeIdx];
+    if (state.reportScope === "route" && route && route.geometry && route.geometry.coordinates.length) {
+      const coords = route.geometry.coordinates;
+      const mid = coords[Math.floor(coords.length / 2)];
+      return {
+        center: { lat: mid[1], lon: mid[0] },
+        radius: Math.min(50000, Math.max(10000, (route.distance || 0) / 2 + 5000))
+      };
+    }
+    const mc = map.getCenter();
+    const center = state.reportScope === "map" ? { lat: mc.lat, lon: mc.lng } :
+      (state.me || { lat: mc.lat, lon: mc.lng });
+    return { center: center, radius: state.reportScope === "map" ? 50000 : 25000 };
+  }
+  function fetchReports(force) {
+    if (!backendConfigured()) { renderReports(); return Promise.resolve([]); }
+    const now = Date.now();
+    if (!force && now - lastReportsFetchAt < 20000) { renderReports(); return Promise.resolve(state.communityReports); }
+    const q = reportsQueryCenterAndRadius();
+    const seq = ++reportsFetchSeq;
+    state.reportsLoading = true;
     renderReports();
-    status(REPORT_ICONS[b.dataset.report] + " " + t("reportSaved"));
-  }));
+    return supabaseRpc("list_community_reports", {
+      p_lat: Math.round(q.center.lat * 1000) / 1000,
+      p_lon: Math.round(q.center.lon * 1000) / 1000,
+      p_radius_m: Math.round(q.radius),
+      p_limit: 200,
+      p_device_token: reportDeviceToken()
+    }).then((rows) => {
+      if (seq !== reportsFetchSeq) return state.communityReports;
+      state.communityReports = Array.isArray(rows) ? rows : [];
+      lastReportsFetchAt = Date.now();
+      lastReportsFetchCenter = q.center;
+      return state.communityReports;
+    }).catch(() => {
+      if (seq === reportsFetchSeq) status(t("reportsError"), true);
+      return state.communityReports;
+    }).finally(() => {
+      if (seq === reportsFetchSeq) { state.reportsLoading = false; renderReports(); }
+    });
+  }
+  function maybeRefreshReportsForMovement() {
+    if (!backendConfigured() || !state.me || document.hidden) return;
+    const alertsOpen = $("#page-alerts") && $("#page-alerts").classList.contains("active");
+    if (!state.navigating && !alertsOpen) return;
+    if (Date.now() - lastReportsFetchAt < 60000) return;
+    if (!lastReportsFetchCenter || haversine(state.me, lastReportsFetchCenter) > 3000) fetchReports(true);
+  }
+  function getReportPoint() {
+    if (state.reportPointSource === "map") {
+      const c = map.getCenter();
+      return Promise.resolve({ lat: c.lat, lon: c.lng });
+    }
+    if (state.me) return Promise.resolve({ lat: state.me.lat, lon: state.me.lon });
+    if (!("geolocation" in navigator)) return Promise.reject(new Error("position"));
+    status(t("locating"));
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition((pos) => {
+        updateMe(pos);
+        resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+      }, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 });
+    });
+  }
+  function setReportButtonsDisabled(disabled) {
+    $$("#reportBtns button").forEach((b) => { b.disabled = disabled; });
+  }
+  function createReport(type) {
+    if (!REPORT_TYPES[type]) return;
+    if (!$("#consentReport").checked) {
+      status(t("consentRequired"), true);
+      $("#consentReport").focus();
+      return;
+    }
+    const description = $("#reportDescription").value.trim().slice(0, 80);
+    setReportButtonsDisabled(true);
+    getReportPoint().then((point) => {
+      if (backendConfigured()) {
+        return supabaseRpc("create_community_report", {
+          p_type: type,
+          p_lat: Math.round(point.lat * 100000) / 100000,
+          p_lon: Math.round(point.lon * 100000) / 100000,
+          p_description: description,
+          p_device_token: reportDeviceToken()
+        }).then((rows) => {
+          const row = Array.isArray(rows) ? rows[0] : rows;
+          const report = normalizeReport(row, "shared");
+          if (report) {
+            state.communityReports = [report].concat(state.communityReports.filter((r) => r.id !== report.id));
+            spokenReportIds.add(report.id);
+          }
+          $("#reportDescription").value = "";
+          status(REPORT_TYPES[type].icon + " " + t(report && report.merged ? "reportDuplicate" : "reportSentShared"));
+          renderReports();
+          fetchReports(true);
+        });
+      }
+      const now = Date.now();
+      const report = normalizeReport({
+        id: "local-" + now + "-" + Math.random().toString(36).slice(2, 9),
+        type: type, lat: point.lat, lon: point.lon, description: description,
+        created_at: now, expires_at: now + REPORT_TYPES[type].expiryMin * 60000,
+        source: "local"
+      }, "local");
+      state.reports.unshift(report);
+      state.reports = state.reports.slice(0, 100);
+      LS.set("reports", state.reports);
+      spokenReportIds.add(report.id);
+      $("#reportDescription").value = "";
+      status(REPORT_TYPES[type].icon + " " + t("reportSentLocal"));
+      renderReports();
+      return null;
+    }).catch((err) => {
+      const msg = String(err && err.message || "");
+      if (/rate_limit|too_many/i.test(msg)) status(t("reportRateLimited"), true);
+      else if (err && err.code === 1) status(t("positionDenied"), true);
+      else status(t("reportsError"), true);
+    }).finally(() => setReportButtonsDisabled(false));
+  }
+  function handleReportAction(action, report) {
+    if (action === "delete" || (report.source === "local" && action === "gone")) {
+      state.reports = pruneLocalReports().filter((r) => r.id !== report.id);
+      LS.set("reports", state.reports);
+      status(t("reportRemoved"));
+      renderReports();
+      return;
+    }
+    if (report.source === "local" && action === "still") {
+      const now = Date.now();
+      state.reports = pruneLocalReports().map((r) => {
+        if (r.id !== report.id) return r;
+        r.still_count = (r.still_count || 0) + 1;
+        r.expires_at = Math.min(r.created_at + REPORT_TYPES[r.type].expiryMin * 60000 * 3,
+          Math.max(r.expires_at, now + REPORT_TYPES[r.type].expiryMin * 30000));
+        return r;
+      });
+      state.reportVotes[report.id] = "still";
+      LS.set("reports", state.reports); LS.set("reportVotes", state.reportVotes);
+      status(t("voteThanks"));
+      renderReports();
+      return;
+    }
+    if (!backendConfigured()) { status(t("sharingNotActive"), true); return; }
+    const rpc = action === "abuse" ? "report_community_abuse" : "vote_community_report";
+    const payload = action === "abuse" ?
+      { p_report_id: report.id, p_device_token: reportDeviceToken() } :
+      { p_report_id: report.id, p_vote: action, p_device_token: reportDeviceToken() };
+    supabaseRpc(rpc, payload).then((rows) => {
+      const row = Array.isArray(rows) ? rows[0] : rows;
+      if (action === "abuse") {
+        state.reportAbuses[report.id] = Date.now();
+        LS.set("reportAbuses", state.reportAbuses);
+        status(t("abuseThanks"));
+      } else {
+        state.reportVotes[report.id] = action;
+        LS.set("reportVotes", state.reportVotes);
+        status(t("voteThanks"));
+      }
+      if (row && row.status && row.status !== "active") {
+        state.communityReports = state.communityReports.filter((r) => String(r.id || r.report_id) !== report.id);
+      } else if (row) {
+        const updated = normalizeReport(row, "shared");
+        if (updated) state.communityReports = state.communityReports.map((r) =>
+          String(r.id || r.report_id) === report.id ? updated : r);
+      }
+      renderReports();
+      fetchReports(true);
+    }).catch((err) => {
+      status(/rate_limit|too_many/i.test(String(err && err.message || "")) ? t("reportRateLimited") : t("reportsError"), true);
+    });
+  }
+  function checkReportVoiceAlerts() {
+    if (!state.navigating || !state.me || !state.voice) return;
+    const candidates = allReports().map((r) => ({ report: r, dist: reportDistances(r) }))
+      .filter((x) => !spokenReportIds.has(x.report.id) &&
+        x.dist.fromMe != null && x.dist.fromMe <= REPORT_TYPES[x.report.type].voiceM &&
+        (x.dist.fromRoute == null || x.dist.fromRoute <= 350))
+      .sort((a, b) => a.dist.fromMe - b.dist.fromMe);
+    if (!candidates.length) return;
+    const first = candidates[0];
+    spokenReportIds.add(first.report.id);
+    speak(t("reportVoiceAlert", {
+      type: t(REPORT_TYPES[first.report.type].label),
+      d: fmtDist(first.dist.fromMe)
+    }));
+  }
+  function setupReportsUI() {
+    const consent = $("#consentReport");
+    consent.checked = Boolean(state.reportConsent);
+    consent.addEventListener("change", () => {
+      state.reportConsent = consent.checked;
+      LS.set("reportConsent", state.reportConsent);
+    });
+    $$("#reportPointSeg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.point === state.reportPointSource);
+      b.addEventListener("click", () => {
+        state.reportPointSource = b.dataset.point;
+        LS.set("reportPointSource", state.reportPointSource);
+        $$("#reportPointSeg button").forEach((x) => x.classList.toggle("active", x === b));
+      });
+    });
+    $$("#reportScopeSeg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.scope === state.reportScope);
+      b.addEventListener("click", () => {
+        state.reportScope = b.dataset.scope;
+        LS.set("reportScope", state.reportScope);
+        $$("#reportScopeSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        fetchReports(true);
+      });
+    });
+    $$("#reportBtns button").forEach((b) => b.addEventListener("click", () => createReport(b.dataset.report)));
+    $("#refreshReportsBtn").addEventListener("click", () => fetchReports(true));
+    const openAlerts = () => {
+      switchTab("alerts");
+      $("#panel").scrollTo({ top: 0, behavior: "smooth" });
+      fetchReports(false);
+    };
+    $("#quickReportBtn").addEventListener("click", openAlerts);
+    const openBtn = $("#openAlertsBtn");
+    if (openBtn) openBtn.addEventListener("click", openAlerts);
+    map.on("moveend", () => { if (state.reportScope === "map") renderReports(); });
+    setInterval(() => {
+      pruneLocalReports();
+      const alertsOpen = $("#page-alerts") && $("#page-alerts").classList.contains("active");
+      if (!document.hidden && backendConfigured() && (alertsOpen || state.navigating)) fetchReports(true);
+      else if (!document.hidden && alertsOpen) renderReports();
+    }, 90000);
+    window.__capnordReports = {
+      version: APP_VERSION, backendConfigured: backendConfigured,
+      allReports: allReports, filteredReports: filteredReports,
+      fetchReports: fetchReports, createReport: createReport
+    };
+  }
 
   /* ---------- Partage de position (lien ponctuel, consentement) ---------- */
   $("#shareStartBtn").addEventListener("click", () => {
@@ -1018,6 +1508,7 @@
   function switchTab(name) {
     $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     $$(".tabpage").forEach((p) => p.classList.toggle("active", p.id === "page-" + name));
+    if (name === "alerts") fetchReports(false);
     setTimeout(() => map.invalidateSize(), 60);
   }
   $$("#tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
@@ -1122,6 +1613,8 @@
     window.addEventListener("focus", () => checkForUpdate(false));
   }
 
+  setupReportsUI();
   applyI18n();
+  fetchReports(false);
   setTimeout(() => map.invalidateSize(), 150);
 })();

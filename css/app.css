@@ -125,3 +125,27 @@ footer{margin-top:1.2rem}
 .list li.loading{color:var(--muted)}
 .list li.loading::before{content:"⏳ "}
 .list li.search-error{border-color:var(--red);color:#ffb3ba}
+
+/* Signalements communautaires — bleu / noir / rouge, gros boutons tactiles */
+#tabs button{font-size:.78rem;padding:.55rem .1rem}
+.report-map-btn{border-color:var(--red);background:linear-gradient(180deg,#3d0a10,rgba(5,10,24,.95));font-size:1.35rem}
+.report-status{border-color:var(--red);font-weight:650;line-height:1.45}
+.report-status.active{border-color:var(--blue2);box-shadow:inset 4px 0 0 var(--blue)}
+.text-input{width:100%;background:#fff;color:#111;border:2px solid var(--blue);border-radius:12px;padding:.7rem .8rem;margin:.35rem 0}
+.report-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;margin-top:.7rem}
+.report-btn{min-height:4.4rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.25rem;font-size:1.45rem;border-color:var(--line);background:linear-gradient(180deg,#12244d,#0b1020)}
+.report-btn span{font-size:.92rem;line-height:1.15}
+.report-btn[data-report="police"],.report-btn[data-report="accident"],.report-btn[data-report="closure"]{border-color:var(--red)}
+.report-btn[disabled]{opacity:.45}
+.reports-list li{border-left:4px solid var(--red)}
+.report-head{display:flex;justify-content:space-between;gap:.6rem;align-items:flex-start}
+.report-title{font-weight:800;font-size:1.02rem}
+.report-meta{color:var(--muted);font-size:.84rem;line-height:1.4;margin-top:.25rem}
+.report-desc{margin-top:.35rem;line-height:1.4;overflow-wrap:anywhere}
+.report-badge{display:inline-block;border:1px solid var(--blue2);border-radius:999px;padding:.12rem .45rem;font-size:.72rem;font-weight:750;color:#bfe3ff;white-space:nowrap}
+.report-badge.local{border-color:var(--red);color:#ffb3ba}
+.report-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.65rem}
+.report-actions .btn{padding:.55rem .7rem;font-size:.88rem}
+.report-actions .btn.selected{border-color:var(--blue2);background:#0a2a5e;box-shadow:inset 0 -3px 0 var(--red)}
+.leaflet-popup-content .report-actions .btn{color:var(--text)}
+@media(max-width:420px){.report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#tabs button{font-size:.72rem}}
