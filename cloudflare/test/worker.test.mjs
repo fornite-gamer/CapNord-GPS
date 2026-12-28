@@ -93,17 +93,25 @@ test("validation et anti-spam création", async () => {
     description: "Voir https://example.com", deviceToken: token(1)
   }), e);
   assert.equal(invalid.status, 400);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 12; i++) {
     const r = await worker.fetch(post("/v1/reports", {
       type: "hazard", lat: 45 + i, lon: -73, description: "", deviceToken: token(9)
     }), e);
     assert.equal(r.status, 201);
   }
   const limited = await worker.fetch(post("/v1/reports", {
-    type: "hazard", lat: 52, lon: -73, description: "", deviceToken: token(9)
+    type: "hazard", lat: 58, lon: -73, description: "", deviceToken: token(9)
   }), e);
   assert.equal(limited.status, 429);
-  assert.equal((await limited.json()).error, "rate_limit_exceeded");
+  assert.equal((await limited.json()).error, "create_rate_limited");
+  // La lecture ne doit jamais être bloquée par la limite de création.
+  for (let i = 0; i < 25; i++) {
+    const list = await worker.fetch(new Request(
+      "https://capnord.test/v1/reports?lat=45&lon=-73&radius_m=5000",
+      { headers: { ...origin, "X-CapNord-Device": token(9) } }
+    ), e);
+    assert.equal(list.status, 200);
+  }
 });
 
 test("deux votes plus là retirent, avec nombre restant clair", async () => {
@@ -170,4 +178,28 @@ test("jeton créateur haché permet retrait depuis autre appareil/IP, Plus là c
     vote: "gone", deviceToken: token(1)
   }), e);
   assert.equal((await gone.json()).report.status, "removed");
+});
+
+
+test("limites séparées : vote, abus et retrait ne bloquent pas la lecture", async () => {
+  const e = env();
+  const created = await worker.fetch(post("/v1/reports", {
+    type: "hazard", lat: 0, lon: 0, description: "", deviceToken: token(1)
+  }), e);
+  const report = (await created.json()).report;
+  // Même après des votes/abus, la liste reste lisible et le créateur peut retirer.
+  const vote = await worker.fetch(post(`/v1/reports/${report.id}/vote`, {
+    vote: "still", deviceToken: token(2)
+  }), e);
+  assert.equal(vote.status, 200);
+  const abuse = await worker.fetch(post(`/v1/reports/${report.id}/abuse`, { deviceToken: token(3) }), e);
+  assert.equal(abuse.status, 200);
+  const list = await worker.fetch(new Request(
+    "https://capnord.test/v1/reports?lat=0&lon=0&radius_m=5000",
+    { headers: { ...origin, "X-CapNord-Device": token(1) } }
+  ), e);
+  assert.equal(list.status, 200);
+  assert.equal((await list.json()).reports[0].mine, true);
+  const removed = await worker.fetch(post(`/v1/reports/${report.id}/delete`, { deviceToken: token(1) }), e);
+  assert.equal(removed.status, 200);
 });

@@ -450,3 +450,61 @@ window.CAPNORD_LANGS = [ {code:'fr',label:'Français',speech:'fr-CA'}, {code:'en
     if (window.CAPNORD_I18N[code]) Object.assign(window.CAPNORD_I18N[code], extra[code]);
   });
 })();
+
+
+/* Version 9 — erreurs distinctes lecture/création/vote/abus/retrait. */
+(function () {
+  const extra = {
+    fr: { reportsReadError: "Alertes impossibles à relire. Celles déjà affichées restent visibles; réessaie Actualiser.",
+      reportCreateRateLimited: "Limite de nouveaux signalements atteinte pour cette heure. La lecture des alertes reste disponible.",
+      reportVoteRateLimited: "Limite de confirmations atteinte pour cette heure. La lecture des alertes reste disponible.",
+      reportAbuseRateLimited: "Limite de signalements d’abus atteinte pour cette heure.",
+      reportDeleteRateLimited: "Limite de retraits atteinte pour cette heure. Réessaie plus tard.",
+      privacyText: "Ta position reste sur ton appareil, sauf les demandes nécessaires : recherche, itinéraire, lieux et, seulement après ton accord, le point d’un signalement communautaire. Une position approximative récente est gardée localement pour recentrer la carte et relire les alertes proches. Aucun courriel demandé, aucun suivi continu par CapNord." },
+    en: { reportsReadError: "Alerts could not be reloaded. Those already shown remain visible; try Refresh again.",
+      reportCreateRateLimited: "New-report limit reached for this hour. Reading alerts remains available.",
+      reportVoteRateLimited: "Confirmation limit reached for this hour. Reading alerts remains available.",
+      reportAbuseRateLimited: "Abuse-report limit reached for this hour.",
+      reportDeleteRateLimited: "Removal limit reached for this hour. Try again later.",
+      privacyText: "Your position stays on your device except for necessary requests: search, route, places and, only with your consent, a community report point. A recent approximate position is kept locally to recenter the map and reload nearby alerts. No email requested, no continuous tracking by CapNord." },
+    es: { reportsReadError: "No se pudieron recargar los avisos. Los ya mostrados siguen visibles; prueba Actualizar.",
+      reportCreateRateLimited: "Límite de avisos nuevos alcanzado esta hora. La lectura sigue disponible.",
+      reportVoteRateLimited: "Límite de confirmaciones alcanzado esta hora. La lectura sigue disponible.",
+      reportAbuseRateLimited: "Límite de denuncias de abuso alcanzado esta hora.",
+      reportDeleteRateLimited: "Límite de retiradas alcanzado esta hora. Inténtalo más tarde.",
+      privacyText: "Tu posición se queda en tu dispositivo salvo peticiones necesarias: búsqueda, ruta, lugares y, solo con tu acuerdo, el punto de un aviso comunitario. Una posición aproximada reciente se guarda localmente para recentrar el mapa y recargar avisos cercanos. Sin correo y sin seguimiento continuo por CapNord." },
+    pt: { reportsReadError: "Não foi possível recarregar os alertas. Os já mostrados continuam visíveis; tenta Atualizar.",
+      reportCreateRateLimited: "Limite de novos alertas atingido nesta hora. A leitura continua disponível.",
+      reportVoteRateLimited: "Limite de confirmações atingido nesta hora. A leitura continua disponível.",
+      reportAbuseRateLimited: "Limite de denúncias de abuso atingido nesta hora.",
+      reportDeleteRateLimited: "Limite de remoções atingido nesta hora. Tenta mais tarde.",
+      privacyText: "A tua posição fica no aparelho, exceto pedidos necessários: pesquisa, itinerário, lugares e, só com o teu acordo, o ponto de um alerta comunitário. Uma posição aproximada recente fica localmente para recentrar o mapa e recarregar alertas próximos. Sem e-mail e sem seguimento contínuo pela CapNord." },
+    de: { reportsReadError: "Meldungen konnten nicht neu geladen werden. Bereits angezeigte bleiben sichtbar; erneut Aktualisieren versuchen.",
+      reportCreateRateLimited: "Limit für neue Meldungen in dieser Stunde erreicht. Lesen bleibt verfügbar.",
+      reportVoteRateLimited: "Limit für Bestätigungen in dieser Stunde erreicht. Lesen bleibt verfügbar.",
+      reportAbuseRateLimited: "Limit für Missbrauchsmeldungen in dieser Stunde erreicht.",
+      reportDeleteRateLimited: "Limit für Entfernungen in dieser Stunde erreicht. Später erneut versuchen.",
+      privacyText: "Dein Standort bleibt auf deinem Gerät, außer bei nötigen Anfragen: Suche, Route, Orte und nur mit deiner Zustimmung ein Community-Meldepunkt. Ein aktueller ungefährer Standort wird lokal gespeichert, um die Karte zu zentrieren und nahe Meldungen zu laden. Keine E-Mail, keine kontinuierliche Verfolgung durch CapNord." },
+    it: { reportsReadError: "Impossibile ricaricare le segnalazioni. Quelle già mostrate restano visibili; riprova Aggiorna.",
+      reportCreateRateLimited: "Limite di nuove segnalazioni raggiunto per quest’ora. La lettura resta disponibile.",
+      reportVoteRateLimited: "Limite di conferme raggiunto per quest’ora. La lettura resta disponibile.",
+      reportAbuseRateLimited: "Limite di segnalazioni di abuso raggiunto per quest’ora.",
+      reportDeleteRateLimited: "Limite di rimozioni raggiunto per quest’ora. Riprova più tardi.",
+      privacyText: "La tua posizione resta sul dispositivo, tranne richieste necessarie: ricerca, percorso, luoghi e, solo con il tuo consenso, il punto di una segnalazione comunitaria. Una posizione approssimativa recente è conservata localmente per ricentrare la mappa e ricaricare le segnalazioni vicine. Nessuna e-mail, nessun tracciamento continuo da CapNord." },
+    nl: { reportsReadError: "Meldingen konden niet opnieuw laden. Reeds getoonde blijven zichtbaar; probeer Vernieuwen opnieuw.",
+      reportCreateRateLimited: "Limiet voor nieuwe meldingen dit uur bereikt. Lezen blijft beschikbaar.",
+      reportVoteRateLimited: "Limiet voor bevestigingen dit uur bereikt. Lezen blijft beschikbaar.",
+      reportAbuseRateLimited: "Limiet voor misbruikmeldingen dit uur bereikt.",
+      reportDeleteRateLimited: "Limiet voor verwijderingen dit uur bereikt. Probeer later opnieuw.",
+      privacyText: "Je positie blijft op je apparaat, behalve noodzakelijke verzoeken: zoeken, route, plaatsen en alleen met jouw toestemming een community-meldpunt. Een recente benaderende positie wordt lokaal bewaard om de kaart te centreren en meldingen in de buurt opnieuw te laden. Geen e-mail, geen continu volgen door CapNord." },
+    zh: { reportsReadError: "无法重新加载警报。已显示的警报仍可见；请再试刷新。",
+      reportCreateRateLimited: "本小时新报告已达上限。仍可读取警报。",
+      reportVoteRateLimited: "本小时确认已达上限。仍可读取警报。",
+      reportAbuseRateLimited: "本小时滥用举报已达上限。",
+      reportDeleteRateLimited: "本小时移除已达上限。请稍后再试。",
+      privacyText: "你的位置保留在设备上，除非必要请求：搜索、路线、地点，以及仅在你同意时发送社区报告点。设备本地会保存一个近期近似位置，用于重新居中地图并加载附近警报。不要求电子邮件，CapNord 不持续追踪。" }
+  };
+  Object.keys(extra).forEach(function (code) {
+    if (window.CAPNORD_I18N[code]) Object.assign(window.CAPNORD_I18N[code], extra[code]);
+  });
+})();

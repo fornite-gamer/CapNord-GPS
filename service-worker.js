@@ -3,14 +3,14 @@
    Les fichiers de l'app sont demandés au réseau d'abord afin qu'une PWA
    installée ne reste pas coincée sur un ancien JavaScript. Le cache ne sert
    que de repli hors ligne. Tuiles et APIs restent toujours au réseau. */
-const CACHE = "capnord-gps-v8";
+const CACHE = "capnord-gps-v9";
 const SHELL = [
   "./",
   "./index.html",
-  "./css/app.css?v=8",
-  "./js/config.js?v=8",
-  "./js/app.js?v=8",
-  "./js/i18n.js?v=8",
+  "./css/app.css?v=9",
+  "./js/config.js?v=9",
+  "./js/app.js?v=9",
+  "./js/i18n.js?v=9",
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css",

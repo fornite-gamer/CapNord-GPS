@@ -14,7 +14,7 @@ export const REPORT_TYPES = {
   stopped: 60,
   weather: 180
 };
-const RATE_LIMITS = { create: 6, vote: 60, abuse: 20, delete: 60 };
+const RATE_LIMITS = { create: 12, vote: 120, abuse: 30, delete: 60 };
 const DEFAULT_ORIGIN = "https://fornite-gamer.github.io";
 const MAX_BODY_BYTES = 2048;
 const schemaPromises = new WeakMap();
@@ -246,6 +246,7 @@ function extendedExpiry(row, now) {
 }
 
 async function listReports(request, env, url) {
+  // Lecture volontairement sans compteur anti-spam création/vote/abus/retrait.
   const deviceToken = request.headers.get("X-CapNord-Device") || "";
   if (!validDeviceToken(deviceToken)) return fail(request, env, 400, "invalid_device_token");
   const lat = Number(url.searchParams.get("lat"));
@@ -292,7 +293,7 @@ async function createReport(request, env) {
 
   const now = Date.now();
   const actor = await actorHash(request, env, body.deviceToken);
-  if (!await checkRate(env, actor, "create", now)) return fail(request, env, 429, "rate_limit_exceeded");
+  if (!await checkRate(env, actor, "create", now)) return fail(request, env, 429, "create_rate_limited");
 
   const roundedLat = round5(lat), roundedLon = round5(lon);
   const box = bbox(roundedLat, roundedLon, 300);
@@ -354,7 +355,7 @@ async function voteReport(request, env, id) {
   if (body.ownerToken != null && !validDeviceToken(body.ownerToken)) return fail(request, env, 400, "invalid_owner_token");
   const now = Date.now();
   const actor = await actorHash(request, env, body.deviceToken);
-  if (!await checkRate(env, actor, "vote", now)) return fail(request, env, 429, "rate_limit_exceeded");
+  if (!await checkRate(env, actor, "vote", now)) return fail(request, env, 429, "vote_rate_limited");
   const report = await env.DB.prepare("SELECT * FROM community_reports WHERE id = ?").bind(id).first();
   if (!report || report.status !== "active" || report.expires_at <= now) {
     return fail(request, env, 404, "report_not_active");
@@ -389,7 +390,7 @@ async function deleteReport(request, env, id) {
   if (body.ownerToken != null && !validDeviceToken(body.ownerToken)) return fail(request, env, 400, "invalid_owner_token");
   const now = Date.now();
   const actor = await actorHash(request, env, body.deviceToken);
-  if (!await checkRate(env, actor, "vote", now)) return fail(request, env, 429, "rate_limit_exceeded");
+  if (!await checkRate(env, actor, "delete", now)) return fail(request, env, 429, "delete_rate_limited");
   const report = await env.DB.prepare("SELECT * FROM community_reports WHERE id = ?").bind(id).first();
   if (!report || report.status !== "active" || report.expires_at <= now) {
     return fail(request, env, 404, "report_not_active");
@@ -410,7 +411,7 @@ async function abuseReport(request, env, id) {
   if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
   const now = Date.now();
   const actor = await actorHash(request, env, body.deviceToken);
-  if (!await checkRate(env, actor, "abuse", now)) return fail(request, env, 429, "rate_limit_exceeded");
+  if (!await checkRate(env, actor, "abuse", now)) return fail(request, env, 429, "abuse_rate_limited");
   const report = await env.DB.prepare("SELECT * FROM community_reports WHERE id = ?").bind(id).first();
   if (!report) return fail(request, env, 404, "report_not_found");
   await env.DB.prepare(
@@ -453,7 +454,7 @@ export default {
     try {
       await ensureSchema(env.DB);
       if (request.method === "GET" && url.pathname === "/health") {
-        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 2 });
+        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 3 });
       }
       if (request.method === "GET" && url.pathname === "/v1/reports") return listReports(request, env, url);
       if (request.method === "POST" && url.pathname === "/v1/reports") return createReport(request, env);

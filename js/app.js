@@ -3,7 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
-  const APP_VERSION = "8";
+  const APP_VERSION = "9";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -30,6 +30,7 @@
 
   const state = {
     me: null,            // {lat, lon, accuracy, speed, heading}
+    lastKnown: LS.get("lastKnownPosition", null), // arrondie, locale seulement
     dest: null,          // {lat, lon, name}
     profile: "car",
     routes: [], routeIdx: 0,
@@ -56,7 +57,10 @@
   };
 
   /* ---------- Carte ---------- */
-  const map = L.map("map", { zoomControl: true }).setView([46.8, -71.2], 6);
+  const initialCenter = state.lastKnown && isFinite(state.lastKnown.lat) && isFinite(state.lastKnown.lon) &&
+    Date.now() - Number(state.lastKnown.at || 0) < 7 * 86400000 ?
+    [state.lastKnown.lat, state.lastKnown.lon] : [46.8, -71.2];
+  const map = L.map("map", { zoomControl: true }).setView(initialCenter, initialCenter[0] === 46.8 ? 6 : 13);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -139,6 +143,12 @@
       lat: c.latitude, lon: c.longitude, accuracy: c.accuracy,
       speed: c.speed, heading: c.heading
     };
+    state.lastKnown = {
+      lat: Math.round(c.latitude * 1000) / 1000,
+      lon: Math.round(c.longitude * 1000) / 1000,
+      at: Date.now()
+    };
+    LS.set("lastKnownPosition", state.lastKnown);
     const ll = [c.latitude, c.longitude];
     if (!meMarker) {
       meMarker = L.marker(ll, { icon: meIcon }).addTo(map);
@@ -161,21 +171,69 @@
   function geoError(err) {
     status(err && err.code === 1 ? t("positionDenied") : t("positionUnavailable"), true);
   }
-  function locateOnce(center) {
-    if (!("geolocation" in navigator)) { status(t("positionUnavailable"), true); return; }
-    status(t("locating"));
-    navigator.geolocation.getCurrentPosition((pos) => {
+  function getPosition(options) {
+    return new Promise((resolve, reject) => {
+      if (!("geolocation" in navigator)) { reject(new Error("positionUnavailable")); return; }
+      navigator.geolocation.getCurrentPosition(resolve, reject, options);
+    });
+  }
+  function centerOnMe(zoom) {
+    const point = state.me || state.lastKnown;
+    if (!point) return false;
+    map.invalidateSize();
+    map.setView([point.lat, point.lon], Math.max(map.getZoom(), zoom || 15), { animate: true });
+    return true;
+  }
+  async function locateOnce(center, options) {
+    const opts = options || {};
+    if (center !== false) centerOnMe(15);
+    if (!("geolocation" in navigator)) {
+      if (!opts.quiet) status(t("positionUnavailable"), true);
+      return state.me || state.lastKnown || null;
+    }
+    if (!opts.quiet) status(t("locating"));
+    try {
+      let pos;
+      try {
+        pos = await getPosition({ enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+      } catch (firstErr) {
+        if (firstErr && firstErr.code === 1) throw firstErr;
+        pos = await getPosition({ enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+      }
       const info = updateMe(pos);
-      if (center !== false) map.setView([pos.coords.latitude, pos.coords.longitude], Math.max(map.getZoom(), 15));
-      status(info);
-    }, geoError, { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 });
+      if (center !== false) centerOnMe(16);
+      if (!opts.quiet) status(info);
+      return state.me;
+    } catch (err) {
+      if (center !== false) centerOnMe(15);
+      if (!opts.quiet) geoError(err);
+      return state.me || state.lastKnown || null;
+    }
+  }
+  async function refreshPositionIfPermitted(center) {
+    if (state.me) { if (center) centerOnMe(15); return state.me; }
+    try {
+      if (!navigator.permissions || !navigator.permissions.query) return state.lastKnown || null;
+      const permission = await navigator.permissions.query({ name: "geolocation" });
+      if (permission.state !== "granted") return state.lastKnown || null;
+      return await locateOnce(Boolean(center), { quiet: true });
+    } catch (e) { return state.lastKnown || null; }
   }
   function startWatch() {
     if (state.watchId != null || !("geolocation" in navigator)) return;
-    state.watchId = navigator.geolocation.watchPosition(updateMe, geoError,
+    state.watchId = navigator.geolocation.watchPosition(updateMe, () => {},
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 2000 });
   }
-  $("#locateBtn").addEventListener("click", () => { state.follow = true; startWatch(); locateOnce(true); });
+  $("#locateBtn").addEventListener("click", async () => {
+    state.follow = true;
+    state.reportScope = "near";
+    LS.set("reportScope", state.reportScope);
+    $$("#reportScopeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.scope === "near"));
+    centerOnMe(15);
+    const point = await locateOnce(true);
+    startWatch();
+    if (point && typeof fetchReports === "function") fetchReports(true, { center: point, scope: "near" });
+  });
 
   /* ---------- Destination ---------- */
   function invalidateRoute() {
@@ -853,7 +911,7 @@
   };
   const REPORT_ICONS = Object.fromEntries(Object.entries(REPORT_TYPES).map(([k, v]) => [k, v.icon]));
   const spokenReportIds = new Set();
-  let lastReportsFetchAt = 0, lastReportsFetchCenter = null, reportsFetchSeq = 0;
+  let lastReportsFetchAt = 0, lastReportsFetchCenter = null, lastReportsFetchKey = "", reportsFetchSeq = 0, reportsInFlight = null, reportsInFlightKey = "";
 
   function reportDeviceToken() {
     let token = LS.get("reportDeviceToken", "");
@@ -963,7 +1021,7 @@
   }
   function reportDistances(r) {
     const mc = map.getCenter();
-    const nearPoint = state.me || { lat: mc.lat, lon: mc.lng };
+    const nearPoint = state.me || state.lastKnown || { lat: mc.lat, lon: mc.lng };
     return {
       fromMe: state.me ? haversine(state.me, r) : null,
       fromNear: haversine(nearPoint, r),
@@ -1125,14 +1183,25 @@
     }
     const mc = map.getCenter();
     const center = state.reportScope === "map" ? { lat: mc.lat, lon: mc.lng } :
-      (state.me || { lat: mc.lat, lon: mc.lng });
+      (state.me || state.lastKnown || null);
     return { center: center, radius: state.reportScope === "map" ? 50000 : 25000 };
   }
-  function fetchReports(force) {
+  function fetchReports(force, override) {
     if (!backendConfigured()) { renderReports(); return Promise.resolve([]); }
+    const q = override && override.center ?
+      { center: override.center, radius: override.radius || 25000 } : reportsQueryCenterAndRadius();
+    if (!q.center) { renderReports(); return Promise.resolve(state.communityReports); }
+    const key = [override && override.scope || state.reportScope,
+      Math.round(q.center.lat * 1000), Math.round(q.center.lon * 1000), Math.round(q.radius)].join("|");
     const now = Date.now();
-    if (!force && now - lastReportsFetchAt < 20000) { renderReports(); return Promise.resolve(state.communityReports); }
-    const q = reportsQueryCenterAndRadius();
+    const centerMoved = !lastReportsFetchCenter || haversine(q.center, lastReportsFetchCenter) > 1000;
+    if (reportsInFlight && reportsInFlightKey === key) return reportsInFlight;
+    if (!force && key === lastReportsFetchKey && now - lastReportsFetchAt < 20000) {
+      renderReports(); return Promise.resolve(state.communityReports);
+    }
+    if (force && key === lastReportsFetchKey && !centerMoved && now - lastReportsFetchAt < 2000) {
+      renderReports(); return Promise.resolve(state.communityReports);
+    }
     const seq = ++reportsFetchSeq;
     state.reportsLoading = true;
     renderReports();
@@ -1142,19 +1211,25 @@
       radius_m: String(Math.round(q.radius)),
       limit: "200"
     });
-    return reportsApi("/v1/reports?" + params.toString()).then((data) => {
+    reportsInFlightKey = key;
+    reportsInFlight = reportsApi("/v1/reports?" + params.toString()).then((data) => {
       const rows = data && data.reports;
       if (seq !== reportsFetchSeq) return state.communityReports;
       state.communityReports = Array.isArray(rows) ? rows : [];
       lastReportsFetchAt = Date.now();
       lastReportsFetchCenter = q.center;
+      lastReportsFetchKey = key;
       return state.communityReports;
     }).catch(() => {
-      if (seq === reportsFetchSeq) status(t("reportsError"), true);
+      // La lecture n'utilise aucun compteur création/vote. En cas d'échec,
+      // garder les alertes déjà connues et afficher une erreur de lecture.
+      if (seq === reportsFetchSeq) status(t("reportsReadError"), true);
       return state.communityReports;
     }).finally(() => {
+      if (reportsInFlightKey === key) { reportsInFlight = null; reportsInFlightKey = ""; }
       if (seq === reportsFetchSeq) { state.reportsLoading = false; renderReports(); }
     });
+    return reportsInFlight;
   }
   function maybeRefreshReportsForMovement() {
     if (!backendConfigured() || !state.me || document.hidden) return;
@@ -1237,7 +1312,8 @@
       return null;
     }).catch((err) => {
       const msg = String(err && err.message || "");
-      if (/rate_limit|too_many/i.test(msg)) status(t("reportRateLimited"), true);
+      if (/create_rate_limited/i.test(msg)) status(t("reportCreateRateLimited"), true);
+      else if (/rate_limit|too_many/i.test(msg)) status(t("reportRateLimited"), true);
       else if (err && err.code === 1) status(t("positionDenied"), true);
       else status(t("reportsError"), true);
     }).finally(() => setReportButtonsDisabled(false));
@@ -1301,7 +1377,11 @@
       renderReports();
       fetchReports(true);
     }).catch((err) => {
-      status(/rate_limit|too_many/i.test(String(err && err.message || "")) ? t("reportRateLimited") : t("reportsError"), true);
+      const msg = String(err && err.message || "");
+      status(/vote_rate_limited/i.test(msg) ? t("reportVoteRateLimited") :
+        /abuse_rate_limited/i.test(msg) ? t("reportAbuseRateLimited") :
+        /delete_rate_limited/i.test(msg) ? t("reportDeleteRateLimited") :
+        /rate_limit|too_many/i.test(msg) ? t("reportRateLimited") : t("reportsError"), true);
     });
   }
   function checkReportVoiceAlerts() {
@@ -1340,14 +1420,19 @@
         state.reportScope = b.dataset.scope;
         LS.set("reportScope", state.reportScope);
         $$("#reportScopeSeg button").forEach((x) => x.classList.toggle("active", x === b));
-        fetchReports(true);
+        if (state.reportScope === "near") refreshPositionIfPermitted(false).then(() => fetchReports(true));
+        else fetchReports(true);
       });
     });
     $$("#reportBtns button").forEach((b) => b.addEventListener("click", () => createReport(b.dataset.report)));
-    $("#refreshReportsBtn").addEventListener("click", () => fetchReports(true));
-    const openAlerts = () => {
+    $("#refreshReportsBtn").addEventListener("click", async () => {
+      if (state.reportScope === "near") await refreshPositionIfPermitted(false);
+      fetchReports(true);
+    });
+    const openAlerts = async () => {
       switchTab("alerts");
       $("#panel").scrollTo({ top: 0, behavior: "smooth" });
+      if (state.reportScope === "near") await refreshPositionIfPermitted(true);
       fetchReports(false);
     };
     $("#quickReportBtn").addEventListener("click", openAlerts);
@@ -1539,7 +1624,10 @@
   function switchTab(name) {
     $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     $$(".tabpage").forEach((p) => p.classList.toggle("active", p.id === "page-" + name));
-    if (name === "alerts") fetchReports(false);
+    if (name === "alerts") {
+      if (state.reportScope === "near") refreshPositionIfPermitted(true).then(() => fetchReports(false));
+      else fetchReports(false);
+    }
     setTimeout(() => map.invalidateSize(), 60);
   }
   $$("#tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
@@ -1646,6 +1734,6 @@
 
   setupReportsUI();
   applyI18n();
-  fetchReports(false);
+  refreshPositionIfPermitted(false).then(() => fetchReports(false));
   setTimeout(() => map.invalidateSize(), 150);
 })();

@@ -70,7 +70,7 @@ window.CAPNORD_CONFIG = {
 };
 ```
 
-Fait le 2026-12-27 : Version 7 publiée avec cette adresse; Version 8 ajoute le retrait immédiat par le créateur. Rouvrir
+Fait le 2026-12-27 : Version 7 publiée avec cette adresse; Version 8 ajoute le retrait immédiat par le créateur; Version 9 sépare les limites création/vote/abus/retrait, laisse la lecture sans compteur anti-spam et recentre « Près de moi » sur la position ou la dernière position approximative locale. Rouvrir
 CapNord GPS et vérifier **Partage communautaire actif** dans Alertes. Tester ensuite avec
 deux appareils/navigateurs : création, actualisation, encore là/plus là,
 abus, expiration.

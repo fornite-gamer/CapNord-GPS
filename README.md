@@ -40,7 +40,7 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
   assets versionnés et réseau d'abord pour le code de l'app. Hors ligne, la coquille
   s'ouvre; la carte, la recherche et les itinéraires demandent Internet
   (pas de cartes du monde hors ligne promises).
-- **Signalements communautaires (version 8, partage actif)** : onglet **Alertes** et bouton ⚠️
+- **Signalements communautaires (version 9, partage actif)** : onglet **Alertes** et bouton ⚠️
   sur la carte; 8 gros boutons rapides — chantier, police, accident, fermeture,
   trafic, danger, véhicule arrêté, météo. Le point (position ou centre de la
   carte) n'est envoyé qu'après consentement explicite; description courte
@@ -121,7 +121,7 @@ est dans `cloudflare/README.md`. En résumé, un écran à la fois :
 
 Wrangler provisionne D1 automatiquement et le Worker crée ses tables au
 premier appel. Sécurité : CORS limité à GitHub Pages, validation serveur,
-coordonnées arrondies, appareil+IP hachés avec sel D1, anti-spam
+coordonnées arrondies, appareil+IP hachés avec sel D1, anti-spam séparé par action (lecture sans compteur),
 6 créations/heure, 60 votes/heure, 20 abus/heure, fusion des doublons à
 250 m, expiration par type, retrait immédiat par le créateur, ou après 2 votes « plus là » d'autres automobilistes (davantage si des confirmations « encore là » existent), masquage après
 3 abus distincts et nettoyage quotidien. Modération réactive; aucune
