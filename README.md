@@ -40,7 +40,7 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
   assets versionnés et réseau d'abord pour le code de l'app. Hors ligne, la coquille
   s'ouvre; la carte, la recherche et les itinéraires demandent Internet
   (pas de cartes du monde hors ligne promises).
-- **Signalements communautaires (version 4)** : onglet **Alertes** et bouton ⚠️
+- **Signalements communautaires (version 5)** : onglet **Alertes** et bouton ⚠️
   sur la carte; 8 gros boutons rapides — chantier, police, accident, fermeture,
   trafic, danger, véhicule arrêté, météo. Le point (position ou centre de la
   carte) n'est envoyé qu'après consentement explicite; description courte

@@ -3,7 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
-  const APP_VERSION = "4";
+  const APP_VERSION = "5";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -893,15 +893,16 @@
     });
   }
   function normalizeReport(r, source) {
-    if (!r || !REPORT_TYPES[r.type]) return null;
+    const reportType = r && (r.type || r.report_type);
+    if (!r || !REPORT_TYPES[reportType]) return null;
     const lat = Number(r.lat), lon = Number(r.lon);
     if (!isFinite(lat) || !isFinite(lon)) return null;
     const created = Number(r.created_at_ms || (r.created_at ? Date.parse(r.created_at) : r.at) || Date.now());
-    const expiryMs = REPORT_TYPES[r.type].expiryMin * 60000;
+    const expiryMs = REPORT_TYPES[reportType].expiryMin * 60000;
     const expires = Number(r.expires_at_ms || (r.expires_at ? Date.parse(r.expires_at) : r.expires) || (created + expiryMs));
     return {
       id: String(r.id || r.report_id || ("local-" + created + "-" + Math.random().toString(36).slice(2, 8))),
-      type: r.type, lat: lat, lon: lon,
+      type: reportType, lat: lat, lon: lon,
       description: String(r.description || "").slice(0, 80),
       created_at: created, expires_at: expires,
       still_count: Number(r.still_count || 0), gone_count: Number(r.gone_count || 0),
