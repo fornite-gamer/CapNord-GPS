@@ -3,7 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
-  const APP_VERSION = "10";
+  const APP_VERSION = "11";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -167,6 +167,7 @@
     checkReportVoiceAlerts();
     maybeRefreshReportsForMovement();
     if (state.navigating) navigationTick();
+    if (window.__capnordLiveUpdate) window.__capnordLiveUpdate();
     return info;
   }
   function geoError(err) {
@@ -610,16 +611,29 @@
   /* ---------- Itinéraires OSRM ---------- */
   const OSRM = {
     car: "https://routing.openstreetmap.de/routed-car/route/v1/driving/",
+    truck: "https://routing.openstreetmap.de/routed-car/route/v1/driving/",
     bike: "https://routing.openstreetmap.de/routed-bike/route/v1/driving/",
     foot: "https://routing.openstreetmap.de/routed-foot/route/v1/driving/"
   };
   function fetchRoute(points, alternatives) {
     const coords = points.map((p) => p.lon.toFixed(6) + "," + p.lat.toFixed(6)).join(";");
-    const url = OSRM[state.profile] + coords +
+    const base = OSRM[state.profile] + coords +
       "?overview=full&geometries=geojson&steps=true" + (alternatives ? "&alternatives=3" : "");
-    return fetch(url).then((r) => r.json()).then((d) => {
+    const excludes = [];
+    if (state.profile === "car" || state.profile === "truck") {
+      const vs = LS.get("vehicleSettings", {});
+      if (vs.avoidTolls) excludes.push("toll");
+      if (vs.avoidMotorways) excludes.push("motorway");
+      if (vs.avoidFerries) excludes.push("ferry");
+    }
+    const load = (url) => fetch(url).then((r) => r.json()).then((d) => {
       if (!d || d.code !== "Ok" || !d.routes || !d.routes.length) throw new Error("no route");
       return d.routes;
+    });
+    if (!excludes.length) return load(base);
+    return load(base + "&exclude=" + excludes.join(",")).catch(() => {
+      status(t("routeExcludeFallback"), true);
+      return load(base);
     });
   }
   function stepText(step) {
@@ -1756,6 +1770,448 @@
     window.addEventListener("online", () => checkForUpdate(false));
     window.addEventListener("focus", () => checkForUpdate(false));
   }
+
+
+  /* ---------- Version 11 : les 8 ajouts ---------- */
+  const liveShare = { session: LS.get("liveShareSession", null), timer: null, lastSent: 0, viewerId: null, viewerTimer: null, viewerMarker: null };
+  const vehicleSettings = Object.assign({ height: 3.2, width: 2.5, length: 8, weight: 7.5, avoidTolls: false, avoidMotorways: false, avoidFerries: false }, LS.get("vehicleSettings", {}));
+  let weatherLayer = null, weatherTimer = null;
+  let fuelPlaces = [], selectedFuelPlace = null, communityPrices = [];
+  let offlineMap = null;
+
+  function apiJson(path, method, body) { return reportsApi(path, { method: method || "GET", body: body }); }
+  function fmtTime(v) { const d = new Date(v); return isNaN(d) ? "" : d.toLocaleTimeString(speechLang(), { hour: "2-digit", minute: "2-digit" }); }
+
+  /* Maison / travail */
+  function savedPlace(kind) { return LS.get(kind === "home" ? "homePlace" : "workPlace", null); }
+  function savePlace(kind) {
+    if (!state.dest) { status(t("needDestination"), true); return; }
+    LS.set(kind === "home" ? "homePlace" : "workPlace", state.dest);
+    status("🏠 " + t("savedPlace") + " · " + state.dest.name);
+  }
+  function goSavedPlace(kind) {
+    const p = savedPlace(kind);
+    if (!p) { status(t("noSavedPlace"), true); switchTab("nav"); return; }
+    switchTab("nav"); setDestination(p.lat, p.lon, p.name, true);
+    locateOnce(false, { quiet: true }).then(() => calculateRoute(false)).catch(() => {});
+  }
+  $("#saveHomeBtn").addEventListener("click", () => savePlace("home"));
+  $("#saveWorkBtn").addEventListener("click", () => savePlace("work"));
+  $("#goHomeBtn").addEventListener("click", () => goSavedPlace("home"));
+  $("#goWorkBtn").addEventListener("click", () => goSavedPlace("work"));
+
+  /* Véhicule camion/VR */
+  function syncVehicleInputs() {
+    $("#vehicleHeight").value = vehicleSettings.height; $("#vehicleWidth").value = vehicleSettings.width;
+    $("#vehicleLength").value = vehicleSettings.length; $("#vehicleWeight").value = vehicleSettings.weight;
+    $("#avoidTolls").checked = !!vehicleSettings.avoidTolls;
+    $("#avoidMotorways").checked = !!vehicleSettings.avoidMotorways;
+    $("#avoidFerries").checked = !!vehicleSettings.avoidFerries;
+  }
+  ["vehicleHeight","vehicleWidth","vehicleLength","vehicleWeight","avoidTolls","avoidMotorways","avoidFerries"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", () => {
+      vehicleSettings.height = Number($("#vehicleHeight").value) || 3.2;
+      vehicleSettings.width = Number($("#vehicleWidth").value) || 2.5;
+      vehicleSettings.length = Number($("#vehicleLength").value) || 8;
+      vehicleSettings.weight = Number($("#vehicleWeight").value) || 7.5;
+      vehicleSettings.avoidTolls = $("#avoidTolls").checked;
+      vehicleSettings.avoidMotorways = $("#avoidMotorways").checked;
+      vehicleSettings.avoidFerries = $("#avoidFerries").checked;
+      LS.set("vehicleSettings", vehicleSettings);
+      if (state.dest && state.me && state.routes.length) calculateRoute(false);
+    });
+  });
+  syncVehicleInputs();
+
+  /* Commandes vocales */
+  function normalizeSpeech(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  function handleVoiceCommand(raw) {
+    const text = normalizeSpeech(raw);
+    $("#voiceCommandStatus").textContent = t("voiceHeard", { text: raw }) + " · " + t("voiceSafety");
+    const has = (words) => words.some((w) => text.includes(w));
+    if (has(["maison","home","casa","zuhause","thuis","家"])) return goSavedPlace("home");
+    if (has(["travail","work","trabajo","trabalho","arbeit","lavoro","werk","工作"])) return goSavedPlace("work");
+    if (has(["arrete","stop","parar","stoppen","ferma","停止"])) return stopNavigation();
+    if (has(["demarre","start","iniciar","iniciar","starten","avvia","开始","go","aller","va "])) {
+      const destText = raw.replace(/^(va|aller|go|navigate|dirige|ir|vai|fahre|ga|去)\s+(a|à|to|para|nach|a|naar)?\s*/i, "").trim();
+      if (destText && destText.length > 2 && !has(["maison","home","travail","work"])) {
+        switchTab("nav"); $("#searchInput").value = destText; doSearch(destText, true); return;
+      }
+      return startNavigation();
+    }
+    if (has(["alerte","alert","warnung","avviso","waarschuwing","警报","police","chantier","construction"])) return switchTab("alerts");
+    if (has(["meteo","weather","tiempo","tempo","wetter","meteo","weer","天气","radar","pluie","rain"])) {
+      switchTab("nav"); const box = $("#weatherToggle"); box.checked = true; toggleWeather(true); return;
+    }
+    if (has(["essence","fuel","gasolina","combustivel","tanken","carburante","brandstof","加油","recharge","charging","laden","ricarica","充电"])) {
+      $("#layersPanel").hidden = false; loadFuelPlaces(); return;
+    }
+    if (has(["sos","urgence","emergency","emergencia","notfall","emergenza","nood","紧急"])) return openSos();
+    status(t("voiceUnknown"), true); speak(t("voiceUnknown"));
+  }
+  function startVoiceCommand() {
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) { status(t("voiceUnsupported"), true); $("#voiceCommandStatus").textContent = t("voiceUnsupported"); return; }
+    const rec = new Rec(); rec.lang = speechLang(); rec.interimResults = false; rec.maxAlternatives = 1;
+    $("#voiceCommandStatus").textContent = "🎙️ " + t("voiceListening");
+    rec.onresult = (e) => handleVoiceCommand(e.results[0][0].transcript);
+    rec.onerror = () => { $("#voiceCommandStatus").textContent = t("voiceUnknown"); };
+    try { rec.start(); } catch (e) { status(t("voiceUnsupported"), true); }
+  }
+  $("#voiceCommandBtn").addEventListener("click", startVoiceCommand);
+  $("#voiceCommandMapBtn").addEventListener("click", startVoiceCommand);
+
+  /* Radar météo RainViewer */
+  async function toggleWeather(on) {
+    if (!on) {
+      if (weatherLayer) map.removeLayer(weatherLayer); weatherLayer = null;
+      clearInterval(weatherTimer); $("#weatherStatus").textContent = ""; return;
+    }
+    $("#weatherStatus").textContent = t("weatherLoading");
+    try {
+      const d = await fetch("https://api.rainviewer.com/public/weather-maps.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
+      const frames = (d.radar && d.radar.past) || [];
+      if (!frames.length) throw new Error("no frame");
+      const frame = frames[frames.length - 1];
+      if (weatherLayer) map.removeLayer(weatherLayer);
+      weatherLayer = L.tileLayer(d.host + frame.path + "/256/{z}/{x}/{y}/2/1_1.png", {
+        opacity: 0.65, maxNativeZoom: 7, maxZoom: 19,
+        attribution: 'Weather data by <a href="https://www.rainviewer.com/">RainViewer</a>'
+      }).addTo(map);
+      $("#weatherStatus").textContent = "🌧️ " + t("weatherReady", { time: fmtTime(frame.time * 1000) });
+      clearInterval(weatherTimer);
+      weatherTimer = setInterval(() => { if ($("#weatherToggle").checked) toggleWeather(true); }, 10 * 60 * 1000);
+    } catch (e) { $("#weatherStatus").textContent = t("weatherError"); }
+  }
+  $("#weatherToggle").addEventListener("change", (e) => toggleWeather(e.target.checked));
+
+  /* Partage en temps réel */
+  function renderLiveShare() {
+    const active = liveShare.session && new Date(liveShare.session.expires_at).getTime() > Date.now();
+    $("#liveShareStartBtn").hidden = !!active; $("#liveShareStopBtn").hidden = !active;
+    $("#liveShareBox").hidden = !active;
+    if (active) {
+      $("#liveShareCodeText").textContent = liveShare.session.code;
+      $("#liveShareLink").value = location.origin + location.pathname + "?live=" + encodeURIComponent(liveShare.session.id);
+      $("#liveShareStatus").textContent = "📡 " + t("liveShareActive", { time: fmtTime(liveShare.session.expires_at) });
+    }
+  }
+  async function sendLiveUpdate(force) {
+    if (!liveShare.session || !state.me) return;
+    if (new Date(liveShare.session.expires_at).getTime() <= Date.now()) {
+      liveShare.session = null; LS.set("liveShareSession", null); renderLiveShare();
+      status(t("liveShareExpired"), true); return;
+    }
+    if (!force && Date.now() - liveShare.lastSent < 10000) return;
+    liveShare.lastSent = Date.now();
+    try {
+      const d = await apiJson("/v1/live-share/" + encodeURIComponent(liveShare.session.id) + "/update", "POST", {
+        deviceToken: reportDeviceToken(), ownerToken: liveShare.session.ownerToken,
+        lat: state.me.lat, lon: state.me.lon, accuracy: state.me.accuracy,
+        heading: state.me.heading, speed: state.me.speed
+      });
+      if (d.session) { liveShare.session.expires_at = d.session.expires_at; LS.set("liveShareSession", liveShare.session); }
+      renderLiveShare();
+    } catch (e) { $("#liveShareStatus").textContent = t("liveShareError"); }
+  }
+  window.__capnordLiveUpdate = () => sendLiveUpdate(false);
+  async function startLiveShare() {
+    if (!$("#consentShare").checked) { status(t("consentShare"), true); switchTab("share"); return; }
+    const point = state.me || await locateOnce(false);
+    if (!point) { status(t("positionUnavailable"), true); return; }
+    startWatch();
+    const ownerToken = newOwnerToken();
+    try {
+      const d = await apiJson("/v1/live-share", "POST", {
+        deviceToken: reportDeviceToken(), ownerToken: ownerToken,
+        lat: point.lat, lon: point.lon, accuracy: point.accuracy, heading: point.heading, speed: point.speed,
+        label: $("#liveShareLabel").value.trim(), durationMinutes: Number($("#liveShareDuration").value)
+      });
+      liveShare.session = Object.assign({}, d.session, { ownerToken: ownerToken });
+      LS.set("liveShareSession", liveShare.session); liveShare.lastSent = Date.now();
+      renderLiveShare(); status("📡 " + t("liveShareActive", { time: fmtTime(d.session.expires_at) }));
+      clearInterval(liveShare.timer); liveShare.timer = setInterval(() => sendLiveUpdate(true), 15000);
+    } catch (e) { status(t("liveShareError"), true); }
+  }
+  async function stopLiveShare() {
+    if (!liveShare.session) return;
+    try {
+      await apiJson("/v1/live-share/" + encodeURIComponent(liveShare.session.id) + "/stop", "POST",
+        { deviceToken: reportDeviceToken(), ownerToken: liveShare.session.ownerToken });
+    } catch (e) {}
+    liveShare.session = null; LS.set("liveShareSession", null); clearInterval(liveShare.timer);
+    renderLiveShare(); status(t("liveShareStopped"));
+  }
+  $("#liveShareStartBtn").addEventListener("click", startLiveShare);
+  $("#liveShareStopBtn").addEventListener("click", stopLiveShare);
+  $("#liveShareCopyBtn").addEventListener("click", () => {
+    const v = $("#liveShareLink").value;
+    if (navigator.share) navigator.share({ title: "CapNord GPS", text: t("liveShareTitle") + " · " + liveShare.session.code, url: v }).catch(() => {});
+    if (navigator.clipboard) navigator.clipboard.writeText(v).then(() => status("📋 " + t("copied")));
+  });
+  async function pollLiveViewer() {
+    if (!liveShare.viewerId) return;
+    try {
+      const d = await apiJson("/v1/live-share/" + encodeURIComponent(liveShare.viewerId));
+      const s = d.session;
+      if (!liveShare.viewerMarker) liveShare.viewerMarker = L.marker([s.lat, s.lon], { icon: destIcon }).addTo(map);
+      else liveShare.viewerMarker.setLatLng([s.lat, s.lon]);
+      liveShare.viewerMarker.bindPopup("📡 " + escapeHtml(s.label || t("liveShareTitle")));
+      map.panTo([s.lat, s.lon]);
+      $("#liveShareViewerStatus").textContent = "📡 " + t("liveShareFollowing") + " " + t("liveShareUpdated", { time: fmtTime(s.updated_at) });
+    } catch (e) {
+      $("#liveShareViewerStatus").textContent = t("liveShareExpired");
+      stopFollowingLive();
+    }
+  }
+  function followLive(id) {
+    liveShare.viewerId = id; $("#liveShareUnfollowBtn").hidden = false;
+    switchTab("share"); pollLiveViewer();
+    clearInterval(liveShare.viewerTimer); liveShare.viewerTimer = setInterval(pollLiveViewer, 10000);
+  }
+  function stopFollowingLive() {
+    liveShare.viewerId = null; clearInterval(liveShare.viewerTimer);
+    $("#liveShareUnfollowBtn").hidden = true;
+    if (liveShare.viewerMarker) { map.removeLayer(liveShare.viewerMarker); liveShare.viewerMarker = null; }
+  }
+  $("#liveShareJoinBtn").addEventListener("click", async () => {
+    const code = $("#liveShareJoinCode").value.trim().toUpperCase();
+    if (!code) return;
+    try {
+      const d = await apiJson("/v1/live-share/code/" + encodeURIComponent(code));
+      followLive(d.session.id);
+    } catch (e) { $("#liveShareViewerStatus").textContent = t("liveShareExpired"); }
+  });
+  $("#liveShareUnfollowBtn").addEventListener("click", stopFollowingLive);
+  renderLiveShare();
+  if (liveShare.session) { startWatch(); liveShare.timer = setInterval(() => sendLiveUpdate(true), 15000); }
+  (function readLiveLink() {
+    const id = new URLSearchParams(location.search).get("live");
+    if (id) followLive(id);
+  })();
+
+  /* Essence / recharge + prix communautaires */
+  function fuelCenter() { const c = map.getCenter(); return state.me || { lat: c.lat, lon: c.lng }; }
+  function priceFor(place) {
+    return communityPrices.filter((p) => p.place_key === place.key)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  }
+  function ageText(iso) {
+    const mins = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+    return mins < 60 ? mins + " min" : Math.round(mins / 60) + " h";
+  }
+  function renderFuelPlaces() {
+    const ul = $("#fuelList"); ul.innerHTML = "";
+    fuelPlaces.slice(0, 30).forEach((place) => {
+      const li = document.createElement("li");
+      const prices = priceFor(place);
+      const priceHtml = prices.length ? prices.slice(0, 3).map((p) =>
+        '<div class="fuel-price">⛽ ' + escapeHtml(t("fuel" + p.fuel_type.charAt(0).toUpperCase() + p.fuel_type.slice(1))) +
+        " : " + Number(p.price).toFixed(3).replace(/0+$/, "").replace(/\.$/, "") + " " + escapeHtml(p.currency) + "/" + escapeHtml(p.unit) +
+        ' <span class="hint">(' + escapeHtml(t("priceCommunity")) + ", " + escapeHtml(t("priceAge", { age: ageText(p.created_at) })) + ")</span> " +
+        '<button type="button" class="btn small" data-confirm-price="' + escapeHtml(p.id) + '">✅ ' + escapeHtml(t("confirmPrice")) + "</button></div>").join("")
+        : '<div class="hint">' + escapeHtml(t("noPrice")) + "</div>";
+      li.innerHTML = "<div><strong>" + (place.kind === "charging" ? "🔌 " : "⛽ ") + escapeHtml(place.name) + "</strong>" +
+        '<div class="hint">' + fmtDist(place.distance) + (place.detail ? " · " + escapeHtml(place.detail) : "") + "</div>" + priceHtml + "</div>";
+      const go = document.createElement("button"); go.type = "button"; go.className = "btn primary"; go.textContent = "🧭";
+      go.addEventListener("click", () => { setDestination(place.lat, place.lon, place.name, true); switchTab("nav"); });
+      const priceBtn = document.createElement("button"); priceBtn.type = "button"; priceBtn.className = "btn"; priceBtn.textContent = "💲";
+      priceBtn.addEventListener("click", () => {
+        selectedFuelPlace = place; $("#fuelPriceBox").hidden = false;
+        $("#fuelSelectedName").textContent = place.name;
+        $("#fuelType").value = place.kind === "charging" ? "electric" : "regular";
+        $("#fuelUnit").value = place.kind === "charging" ? "kWh" : "l";
+        $("#fuelPriceBox").scrollIntoView({ behavior: "smooth" });
+      });
+      li.append(go, priceBtn);
+      li.querySelectorAll("[data-confirm-price]").forEach((b) => b.addEventListener("click", async () => {
+        try { await apiJson("/v1/fuel-prices/" + encodeURIComponent(b.dataset.confirmPrice) + "/confirm", "POST", { deviceToken: reportDeviceToken() }); status("✅ " + t("confirmPrice")); }
+        catch (e) { status(t("placesError"), true); }
+      }));
+      ul.appendChild(li);
+    });
+  }
+  async function loadFuelPlaces() {
+    const c = fuelCenter(), radius = 5000;
+    status(t("loadingPlaces")); $("#loadFuelBtn").disabled = true;
+    const query = '[out:json][timeout:25];(node["amenity"="fuel"](around:' + radius + "," + c.lat + "," + c.lon + ');way["amenity"="fuel"](around:' + radius + "," + c.lat + "," + c.lon + ');node["amenity"="charging_station"](around:' + radius + "," + c.lat + "," + c.lon + ');way["amenity"="charging_station"](around:' + radius + "," + c.lat + "," + c.lon + "));out center 200;";
+    try {
+      const [osm, prices] = await Promise.all([
+        fetch("https://overpass-api.de/api/interpreter", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(query) }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
+        apiJson("/v1/fuel-prices?lat=" + c.lat + "&lon=" + c.lon + "&radius_m=" + radius).catch(() => ({ prices: [] }))
+      ]);
+      communityPrices = prices.prices || [];
+      fuelPlaces = (osm.elements || []).map((el) => {
+        const lat = el.lat || (el.center && el.center.lat), lon = el.lon || (el.center && el.center.lon), tags = el.tags || {};
+        if (!lat || !lon) return null;
+        const kind = tags.amenity === "charging_station" ? "charging" : "fuel";
+        const sockets = Object.keys(tags).filter((k) => k.startsWith("socket:")).map((k) => k.slice(7) + (tags[k] ? " ×" + tags[k] : ""));
+        const detail = [tags.operator, tags.brand, sockets.join(", "), tags["socket:type2:output"] || tags.maxpower].filter(Boolean).join(" · ");
+        return { key: el.type + "/" + el.id, kind: kind, lat: lat, lon: lon,
+          name: tags.name || tags.brand || tags.operator || t(kind === "charging" ? "charging" : "fuel"),
+          detail: detail, distance: haversine(c, { lat: lat, lon: lon }) };
+      }).filter(Boolean).sort((a, b) => a.distance - b.distance);
+      poiLayer.clearLayers();
+      fuelPlaces.slice(0, 60).forEach((place) => {
+        const icon = L.divIcon({ className: "", html: '<div class="poi-icon">' + (place.kind === "charging" ? "🔌" : "⛽") + "</div>", iconSize: [32, 32], iconAnchor: [16, 16] });
+        L.marker([place.lat, place.lon], { icon: icon }).addTo(poiLayer)
+          .bindPopup("<strong>" + escapeHtml(place.name) + "</strong>" + (place.detail ? "<br>" + escapeHtml(place.detail) : ""));
+      });
+      renderFuelPlaces(); status(t("placesFound", { n: fuelPlaces.length }));
+    } catch (e) { status(t("placesError"), true); }
+    finally { $("#loadFuelBtn").disabled = false; }
+  }
+  $("#loadFuelBtn").addEventListener("click", loadFuelPlaces);
+  $("#fuelPriceSubmitBtn").addEventListener("click", async () => {
+    if (!selectedFuelPlace) return;
+    const price = Number($("#fuelPrice").value);
+    if (!isFinite(price) || price <= 0) { status(t("price"), true); return; }
+    try {
+      await apiJson("/v1/fuel-prices", "POST", {
+        deviceToken: reportDeviceToken(), placeKey: selectedFuelPlace.key, name: selectedFuelPlace.name,
+        lat: selectedFuelPlace.lat, lon: selectedFuelPlace.lon, fuelType: $("#fuelType").value,
+        price: price, currency: $("#fuelCurrency").value.trim().toUpperCase() || "CAD", unit: $("#fuelUnit").value
+      });
+      status("💲 " + t("pricePublished")); loadFuelPlaces();
+    } catch (e) { status(t("placesError"), true); }
+  });
+
+  /* Cartes hors ligne OpenFreeMap (limites officielles respectées) */
+  function tileXY(lat, lon, z) {
+    const n = Math.pow(2, z), latRad = lat * Math.PI / 180;
+    return { x: Math.floor((lon + 180) / 360 * n),
+      y: Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n) };
+  }
+  function offlineTileList(center, radiusKm) {
+    const urls = [], latDelta = radiusKm / 111.32;
+    const lonDelta = radiusKm / (111.32 * Math.max(0.2, Math.cos(center.lat * Math.PI / 180)));
+    for (let z = 10; z <= 14; z++) {
+      const a = tileXY(Math.min(85, center.lat + latDelta), center.lon - lonDelta, z);
+      const b = tileXY(Math.max(-85, center.lat - latDelta), center.lon + lonDelta, z);
+      for (let x = a.x; x <= b.x; x++) for (let y = a.y; y <= b.y; y++) urls.push({ z: z, x: x, y: y });
+    }
+    return urls;
+  }
+  function renderOfflineStatus() {
+    const meta = LS.get("offlineArea", null);
+    $("#offlineStatus").textContent = meta ?
+      "🗺️ " + t("offlineReady", { n: meta.tiles, size: (meta.bytes / 1048576).toFixed(1) }) : t("offlineNone");
+  }
+  async function downloadOfflineArea() {
+    if (!("caches" in window)) { status(t("offlineNone"), true); return; }
+    const center = state.me || (() => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; })();
+    const radius = Number($("#offlineRadius").value);
+    const tiles = offlineTileList(center, radius);
+    if (tiles.length > 3000) { $("#offlineStatus").textContent = t("offlineTooLarge") + " (" + tiles.length + ")"; return; }
+    $("#offlineDownloadBtn").disabled = true;
+    try {
+      const tileJson = await fetch("https://tiles.openfreemap.org/planet").then((r) => r.json());
+      const template = tileJson.tiles[0];
+      const cache = await caches.open("capnord-offline-v1");
+      const assets = ["https://tiles.openfreemap.org/styles/dark", "https://tiles.openfreemap.org/planet",
+        "https://tiles.openfreemap.org/sprites/ofm_f384/ofm.json", "https://tiles.openfreemap.org/sprites/ofm_f384/ofm.png",
+        "https://tiles.openfreemap.org/sprites/ofm_f384/ofm@2x.json", "https://tiles.openfreemap.org/sprites/ofm_f384/ofm@2x.png"];
+      [0,256,512,768,8192,8448].forEach((start) => {
+        assets.push("https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/" + start + "-" + (start + 255) + ".pbf");
+      });
+      let bytes = 0, done = 0;
+      const urls = assets.concat(tiles.map((tile) => template.replace("{z}", tile.z).replace("{x}", tile.x).replace("{y}", tile.y)));
+      let index = 0;
+      async function worker() {
+        while (index < urls.length) {
+          const url = urls[index++];
+          const res = await fetch(url);
+          if (!res.ok) throw new Error("offline " + res.status);
+          const blob = await res.clone().blob(); bytes += blob.size;
+          if (bytes > 50 * 1048576) throw new Error("too_large");
+          await cache.put(url, res); done++;
+          if (done % 25 === 0 || done === urls.length)
+            $("#offlineStatus").textContent = t("offlineDownloading", { n: done, total: urls.length });
+        }
+      }
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      LS.set("offlineArea", { lat: center.lat, lon: center.lon, radiusKm: radius, tiles: tiles.length, bytes: bytes, at: Date.now() });
+      renderOfflineStatus(); status("🗺️ " + t("offlineReady", { n: tiles.length, size: (bytes / 1048576).toFixed(1) }));
+    } catch (e) {
+      $("#offlineStatus").textContent = e.message === "too_large" ? t("offlineTooLarge") : t("placesError");
+    } finally { $("#offlineDownloadBtn").disabled = false; }
+  }
+  function openOfflineMap() {
+    const meta = LS.get("offlineArea", null);
+    $("#offlineMapOverlay").hidden = false;
+    if (!window.maplibregl) { status(t("offlineNone"), true); return; }
+    const center = meta || state.me || { lat: map.getCenter().lat, lon: map.getCenter().lng };
+    if (!offlineMap) {
+      offlineMap = new maplibregl.Map({ container: "offlineMap", style: "https://tiles.openfreemap.org/styles/dark",
+        center: [center.lon, center.lat], zoom: 12, attributionControl: true });
+      offlineMap.addControl(new maplibregl.NavigationControl(), "top-right");
+      if (state.me) new maplibregl.Marker({ color: "#ff2b3a" }).setLngLat([state.me.lon, state.me.lat]).addTo(offlineMap);
+    } else {
+      offlineMap.setCenter([center.lon, center.lat]); offlineMap.resize();
+    }
+  }
+  $("#offlineDownloadBtn").addEventListener("click", downloadOfflineArea);
+  $("#offlineOpenBtn").addEventListener("click", openOfflineMap);
+  $("#offlineCloseBtn").addEventListener("click", () => { $("#offlineMapOverlay").hidden = true; });
+  $("#offlineDeleteBtn").addEventListener("click", async () => {
+    if ("caches" in window) await caches.delete("capnord-offline-v1");
+    LS.set("offlineArea", null); renderOfflineStatus(); status(t("offlineDeleted"));
+  });
+  renderOfflineStatus();
+
+  /* SOS / assistance */
+  const EMERGENCY = { CA:"911", US:"911", MX:"911", FR:"112", ES:"112", PT:"112", DE:"112", IT:"112", NL:"112", BE:"112", CH:"112", AT:"112", IE:"112", GB:"999", AU:"000", NZ:"111", JP:"119", KR:"119", CN:"120", IN:"112", BR:"190", AR:"911", CL:"133", CO:"123", ZA:"112", SG:"999", MY:"999", PH:"911" };
+  const EU112 = new Set(["AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","EL","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE"]);
+  async function refreshSos() {
+    const point = state.me || state.lastKnown;
+    let number = "911", place = "";
+    if (point) {
+      $("#sosLocation").textContent = "📍 " + point.lat.toFixed(5) + ", " + point.lon.toFixed(5);
+      try {
+        const d = await fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=3&lat=" + point.lat + "&lon=" + point.lon).then((r) => r.json());
+        const cc = d && d.address && d.address.country_code ? d.address.country_code.toUpperCase() : "";
+        place = d && d.address ? (d.address.country || "") : "";
+        number = EMERGENCY[cc] || (EU112.has(cc) ? "112" : "112");
+        if (place) $("#sosLocation").textContent += " · " + place;
+      } catch (e) {}
+    }
+    $("#sosNumber").textContent = number;
+    $("#sosCallBtn").href = "tel:" + number;
+    renderEmergencyContact();
+  }
+  function emergencyText() {
+    const p = state.me || state.lastKnown;
+    return "SOS CapNord GPS" + (p ? " · https://www.openstreetmap.org/?mlat=" + p.lat + "&mlon=" + p.lon + "#map=16/" + p.lat + "/" + p.lon : "");
+  }
+  function renderEmergencyContact() {
+    const c = LS.get("emergencyContact", {});
+    $("#emergencyContactName").value = c.name || ""; $("#emergencyContactPhone").value = c.phone || "";
+    const has = Boolean(c.phone);
+    $("#emergencyContactCallBtn").hidden = !has; $("#emergencyContactSmsBtn").hidden = !has;
+    if (has) {
+      $("#emergencyContactCallBtn").href = "tel:" + c.phone.replace(/[^+0-9]/g, "");
+      $("#emergencyContactSmsBtn").href = "sms:" + c.phone.replace(/[^+0-9]/g, "") + "?&body=" + encodeURIComponent(emergencyText());
+    }
+  }
+  function openSos() {
+    switchTab("share");
+    locateOnce(false, { quiet: true }).then(refreshSos);
+    setTimeout(() => $("#sosCard").scrollIntoView({ behavior: "smooth" }), 100);
+  }
+  $("#sosMapBtn").addEventListener("click", openSos);
+  $("#emergencyContactSaveBtn").addEventListener("click", () => {
+    LS.set("emergencyContact", { name: $("#emergencyContactName").value.trim(), phone: $("#emergencyContactPhone").value.trim() });
+    renderEmergencyContact(); status("🆘 " + t("savedPlace"));
+  });
+  $("#sosShareBtn").addEventListener("click", async () => {
+    if (!state.me) await locateOnce(false);
+    const text = emergencyText();
+    if (navigator.share) navigator.share({ title: "SOS CapNord GPS", text: text }).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => status("📋 " + t("sosShared")));
+    status("🆘 " + t("sosShared"));
+  });
+  renderEmergencyContact(); refreshSos();
+
 
   setupReportsUI();
   applyI18n();

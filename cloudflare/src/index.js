@@ -14,7 +14,27 @@ export const REPORT_TYPES = {
   stopped: 60,
   weather: 180
 };
-const RATE_LIMITS = { create: 12, vote: 120, abuse: 30, delete: 60, block: 60 };
+const RATE_LIMITS = {
+  create: 12, vote: 120, abuse: 30, delete: 60, block: 60,
+  // Partage de position en direct : création rare, mises à jour fréquentes
+  // (720/heure = une toutes les 5 secondes), arrêt, et échecs de lecture
+  // par lien/code (anti-force-brute; les lectures réussies ne comptent pas).
+  live_create: 12, live_update: 720, live_stop: 60, live_read: 60,
+  // Prix de carburant communautaires.
+  fuel_create: 30, fuel_confirm: 120, fuel_abuse: 30
+};
+const RATE_ACTIONS = Object.keys(RATE_LIMITS);
+export const FUEL_TYPES = ["regular", "premium", "diesel", "electric"];
+const FUEL_UNITS = { l: "l", gal: "gal", kwh: "kWh" };
+// Devises à petits montants : borne de prix réaliste par litre/gallon/kWh.
+// Les autres devises ISO (JPY, KRW, VND…) gardent une borne large.
+const SMALL_PRICE_CURRENCIES = new Set([
+  "AUD", "BRL", "CAD", "CHF", "CNY", "DKK", "EUR", "GBP", "HKD", "ILS",
+  "MXN", "NZD", "PLN", "SGD", "TRY", "USD", "ZAR"
+]);
+let ISO_CURRENCIES = null;
+try { ISO_CURRENCIES = new Set(Intl.supportedValuesOf("currency")); } catch (e) { /* repli regex */ }
+const LIVE_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // sans I, L, O, 0, 1
 const DEFAULT_ORIGIN = "https://fornite-gamer.github.io";
 const MAX_BODY_BYTES = 2048;
 const schemaPromises = new WeakMap();
@@ -65,8 +85,56 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS community_report_rate_events (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      actor_hash TEXT NOT NULL,
-     action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete','block')),
+     action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete','block','live_create','live_update','live_stop','live_read','fuel_create','fuel_confirm','fuel_abuse')),
      created_at INTEGER NOT NULL
+   )`,
+  // Partage de position temporaire et consenti : une seule ligne par session,
+  // chaque mise à jour écrase la position précédente (aucun historique).
+  // lat/lon sont NULLables pour effacer la position à l'arrêt/expiration.
+  `CREATE TABLE IF NOT EXISTS live_share_sessions (
+     id TEXT PRIMARY KEY,
+     code TEXT NOT NULL UNIQUE,
+     label TEXT NOT NULL DEFAULT '' CHECK (length(label) <= 40),
+     lat REAL CHECK (lat IS NULL OR lat BETWEEN -90 AND 90),
+     lon REAL CHECK (lon IS NULL OR lon BETWEEN -180 AND 180),
+     accuracy REAL CHECK (accuracy IS NULL OR accuracy BETWEEN 0 AND 10000),
+     heading REAL CHECK (heading IS NULL OR heading BETWEEN 0 AND 360),
+     speed REAL CHECK (speed IS NULL OR speed BETWEEN 0 AND 150),
+     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','stopped','expired')),
+     owner_token_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL,
+     stopped_at INTEGER
+   )`,
+  `CREATE TABLE IF NOT EXISTS fuel_prices (
+     id TEXT PRIMARY KEY,
+     place_key TEXT NOT NULL CHECK (length(place_key) BETWEEN 1 AND 80),
+     name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+     description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 80),
+     lat REAL NOT NULL CHECK (lat BETWEEN -90 AND 90),
+     lon REAL NOT NULL CHECK (lon BETWEEN -180 AND 180),
+     fuel_type TEXT NOT NULL CHECK (fuel_type IN ('regular','premium','diesel','electric')),
+     price REAL NOT NULL CHECK (price > 0 AND price <= 100000),
+     currency TEXT NOT NULL CHECK (length(currency) = 3),
+     unit TEXT NOT NULL CHECK (unit IN ('l','gal','kWh')),
+     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','hidden')),
+     creator_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS fuel_price_confirmations (
+     price_id TEXT NOT NULL REFERENCES fuel_prices(id) ON DELETE CASCADE,
+     actor_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (price_id, actor_hash)
+   )`,
+  `CREATE TABLE IF NOT EXISTS fuel_price_abuse (
+     price_id TEXT NOT NULL REFERENCES fuel_prices(id) ON DELETE CASCADE,
+     actor_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (price_id, actor_hash)
    )`,
   `CREATE TABLE IF NOT EXISTS capnord_moderation_log (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,15 +148,24 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS community_reports_type_idx
      ON community_reports (report_type, status, expires_at)`,
   `CREATE INDEX IF NOT EXISTS community_report_rate_idx
-     ON community_report_rate_events (actor_hash, action, created_at DESC)`
+     ON community_report_rate_events (actor_hash, action, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS live_share_expiry_idx
+     ON live_share_sessions (status, expires_at)`,
+  `CREATE INDEX IF NOT EXISTS fuel_prices_geo_idx
+     ON fuel_prices (status, expires_at, lat, lon)`,
+  `CREATE INDEX IF NOT EXISTS fuel_prices_place_idx
+     ON fuel_prices (place_key, fuel_type, status, updated_at DESC)`
 ];
 
 export function ensureSchema(db) {
   if (!schemaPromises.has(db)) {
     const ready = (async () => {
       await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
-      // Migration douce : les anciennes bases n'autorisaient pas l'action
-      // anti-spam "block". Recréer seulement cette table technique si requis.
+      // Migration douce : les anciennes bases n'autorisaient pas toutes les
+      // actions anti-spam (block, live_*, fuel_*). Recréer seulement cette
+      // table technique si requis, en préservant les événements existants;
+      // les nouvelles tables (live_share_sessions, fuel_prices…) sont créées
+      // ci-dessus en CREATE TABLE IF NOT EXISTS, sans toucher aux anciennes.
       const reportCols = await db.prepare("PRAGMA table_info(community_reports)").all();
       const colNames = (reportCols.results || []).map((c) => c.name);
       if (!colNames.includes("creator_device_hash")) {
@@ -97,12 +174,13 @@ export function ensureSchema(db) {
       const row = await db.prepare(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'community_report_rate_events'"
       ).first();
-      if (row && !String(row.sql || "").includes("'block'")) {
+      const rateSql = String((row && row.sql) || "");
+      if (row && RATE_ACTIONS.some((action) => !rateSql.includes("'" + action + "'"))) {
         await db.batch([
           db.prepare(`CREATE TABLE community_report_rate_events_new (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             actor_hash TEXT NOT NULL,
-            action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete','block')),
+            action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete','block','live_create','live_update','live_stop','live_read','fuel_create','fuel_confirm','fuel_abuse')),
             created_at INTEGER NOT NULL
           )`),
           db.prepare(`INSERT INTO community_report_rate_events_new (id, actor_hash, action, created_at)
@@ -162,15 +240,26 @@ function validCoords(lat, lon) {
   return Number.isFinite(lat) && Number.isFinite(lon) &&
     lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
 }
-function cleanDescription(value) {
+function cleanText(value, maxLength) {
   if (value == null) return "";
   if (typeof value !== "string") return null;
-  const description = value.trim().replace(/\s+/g, " ");
-  if (description.length > 80 || /[\u0000-\u001f\u007f]/.test(description) ||
-      /(https?:\/\/|www\.)/i.test(description) ||
-      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(description) ||
-      /(\+?[0-9][0-9 .()-]{7,}[0-9])/.test(description)) return null;
-  return description;
+  const text = value.trim().replace(/\s+/g, " ");
+  if (text.length > maxLength || /[\u0000-\u001f\u007f]/.test(text) ||
+      /(https?:\/\/|www\.)/i.test(text) ||
+      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text) ||
+      /(\+?[0-9][0-9 .()-]{7,}[0-9])/.test(text)) return null;
+  return text;
+}
+function cleanDescription(value) { return cleanText(value, 80); }
+function parseNumber(value) {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value.trim() !== "") return Number(value);
+  return NaN;
+}
+function parseCoords(body) {
+  const lat = parseNumber(body.lat), lon = parseNumber(body.lon);
+  if (!validCoords(lat, lon)) return null;
+  return { lat: round5(lat), lon: round5(lon) };
 }
 export function distanceM(aLat, aLon, bLat, bLon) {
   const rad = Math.PI / 180;
@@ -214,6 +303,32 @@ async function deviceHash(env, deviceToken) {
 }
 async function ownerTokenHash(env, ownerToken) {
   return sha256(await actorSalt(env) + ":owner:" + ownerToken);
+}
+async function liveOwnerTokenHash(env, ownerToken) {
+  // Domaine séparé des signalements : un même jeton ne relie pas les deux.
+  return sha256(await actorSalt(env) + ":live-owner:" + ownerToken);
+}
+function randomHex(byteCount) {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+function randomLiveCode() {
+  // 8 caractères sans ambiguïté visuelle (~40 bits), formatés XXXX-XXXX.
+  let code = "";
+  while (code.length < 8) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (b < 248 && code.length < 8) code += LIVE_CODE_ALPHABET[b % LIVE_CODE_ALPHABET.length];
+    }
+  }
+  return code;
+}
+function formatLiveCode(code) { return code.slice(0, 4) + "-" + code.slice(4); }
+function normalizeLiveCode(value) {
+  const code = String(value || "").toUpperCase().replace(/[\s-]/g, "");
+  return /^[A-HJ-KM-NP-Z2-9]{8}$/.test(code) ? code : null;
 }
 function goneThreshold(stillCount) { return Math.max(2, Number(stillCount || 0) + 1); }
 async function isReportOwner(env, report, actor, ownerToken) {
@@ -499,13 +614,452 @@ async function blockReporter(request, env, id) {
   return json(request, env, 200, { blocked: true, report: { id, status: report.status } });
 }
 
+async function readBody(request, env) {
+  try {
+    const body = await readJson(request);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return { response: fail(request, env, 400, "invalid_body") };
+    }
+    return { body };
+  } catch (e) {
+    return { response: fail(request, env, e.message === "body_too_large" ? 413 : 400, e.message) };
+  }
+}
+
+/* ---------- Partage de position en direct, temporaire et consenti ----------
+   Le propriétaire crée une session avec son jeton secret (haché en base) ;
+   l'id aléatoire (lien secret) ou le code court donnent la lecture seule.
+   Aucun historique : chaque mise à jour écrase la position précédente, et
+   l'arrêt ou l'expiration efface la position stockée. */
+function parseTelemetry(body) {
+  // Champ absent = inchangé (mise à jour) / inconnu (création) ;
+  // champ null = effacé. speed en m/s, heading en degrés, accuracy en mètres.
+  const specs = [
+    ["accuracy", 0, 10000, 10], ["heading", 0, 360, 10], ["speed", 0, 150, 100]
+  ];
+  const out = {};
+  for (const [field, min, max, factor] of specs) {
+    if (!Object.prototype.hasOwnProperty.call(body, field)) { out[field] = undefined; continue; }
+    if (body[field] == null) { out[field] = null; continue; }
+    const value = parseNumber(body[field]);
+    if (!Number.isFinite(value) || value < min || value > max) return null;
+    out[field] = Math.round(value * factor) / factor;
+  }
+  if (out.heading === 360) out.heading = 0;
+  return out;
+}
+function publicLiveSession(row, includeCode) {
+  const session = {
+    id: row.id,
+    label: row.label || "",
+    lat: row.lat, lon: row.lon,
+    accuracy: row.accuracy, heading: row.heading, speed: row.speed,
+    status: row.status,
+    created_at: new Date(row.created_at).toISOString(),
+    updated_at: new Date(row.updated_at).toISOString(),
+    expires_at: new Date(row.expires_at).toISOString()
+  };
+  if (includeCode) session.code = formatLiveCode(row.code);
+  if (row.stopped_at) session.stopped_at = new Date(row.stopped_at).toISOString();
+  return session;
+}
+function liveEnded(request, env, row) {
+  // Session terminée : aucun détail de position ni d'étiquette.
+  return json(request, env, 410, {
+    error: "live_share_ended",
+    session: {
+      id: row.id, status: row.status,
+      expires_at: new Date(row.expires_at).toISOString(),
+      ended_at: new Date(row.stopped_at || row.expires_at).toISOString()
+    }
+  });
+}
+async function expireLiveIfNeeded(env, row, now) {
+  if (row && row.status === "active" && row.expires_at <= now) {
+    await env.DB.prepare(
+      `UPDATE live_share_sessions
+       SET status = 'expired', lat = NULL, lon = NULL, accuracy = NULL,
+           heading = NULL, speed = NULL, updated_at = ?
+       WHERE id = ?`
+    ).bind(now, row.id).run();
+    row.status = "expired";
+    row.lat = row.lon = row.accuracy = row.heading = row.speed = null;
+  }
+  return row;
+}
+async function createLiveShare(request, env) {
+  const { body, response } = await readBody(request, env);
+  if (response) return response;
+  if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  if (!validDeviceToken(body.ownerToken)) return fail(request, env, 400, "invalid_owner_token");
+  const coords = parseCoords(body);
+  if (!coords) return fail(request, env, 400, "invalid_coordinates");
+  const telemetry = parseTelemetry(body);
+  if (!telemetry) return fail(request, env, 400, "invalid_telemetry");
+  const label = cleanText(body.label, 40);
+  if (label === null) return fail(request, env, 400, "invalid_label");
+  const duration = body.durationMinutes == null ? 60 : parseNumber(body.durationMinutes);
+  if (!Number.isInteger(duration) || duration < 15 || duration > 480) {
+    return fail(request, env, 400, "invalid_duration");
+  }
+  const now = Date.now();
+  const actor = await actorHash(request, env, body.deviceToken);
+  if (!await checkRate(env, actor, "live_create", now)) {
+    return fail(request, env, 429, "live_create_rate_limited");
+  }
+  const ownerHash = await liveOwnerTokenHash(env, body.ownerToken);
+  let row = null;
+  for (let attempt = 0; attempt < 5 && !row; attempt++) {
+    const id = randomHex(24); // lien secret : 192 bits aléatoires
+    const code = randomLiveCode();
+    try {
+      await env.DB.prepare(`
+        INSERT INTO live_share_sessions
+          (id, code, label, lat, lon, accuracy, heading, speed, status,
+           owner_token_hash, created_at, updated_at, expires_at, stopped_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, NULL)
+      `).bind(id, code, label, coords.lat, coords.lon,
+        telemetry.accuracy ?? null, telemetry.heading ?? null, telemetry.speed ?? null,
+        ownerHash, now, now, now + duration * 60000).run();
+      row = await env.DB.prepare("SELECT * FROM live_share_sessions WHERE id = ?").bind(id).first();
+    } catch (err) {
+      if (!/unique|constraint/i.test(String(err && err.message))) throw err;
+    }
+  }
+  if (!row) return fail(request, env, 500, "server_error");
+  return json(request, env, 201, { session: publicLiveSession(row, true) });
+}
+async function liveShareForOwner(request, env, id, body, action) {
+  // Renvoie {row} ou {response}. Le jeton propriétaire (haché) fait foi ;
+  // deviceToken sert seulement à l'anti-spam, comme pour les signalements.
+  if (!validDeviceToken(body.deviceToken)) return { response: fail(request, env, 400, "invalid_device_token") };
+  if (!validDeviceToken(body.ownerToken)) return { response: fail(request, env, 400, "invalid_owner_token") };
+  const now = Date.now();
+  const actor = await actorHash(request, env, body.deviceToken);
+  if (!await checkRate(env, actor, action, now)) {
+    return { response: fail(request, env, 429, action + "_rate_limited") };
+  }
+  const row = await env.DB.prepare("SELECT * FROM live_share_sessions WHERE id = ?").bind(id).first();
+  if (!row) return { response: fail(request, env, 404, "live_share_not_found") };
+  if (row.owner_token_hash !== await liveOwnerTokenHash(env, body.ownerToken)) {
+    return { response: fail(request, env, 403, "not_live_share_owner") };
+  }
+  await expireLiveIfNeeded(env, row, now);
+  return { row, now };
+}
+async function updateLiveShare(request, env, id) {
+  const { body, response } = await readBody(request, env);
+  if (response) return response;
+  const coords = parseCoords(body);
+  if (!coords) return fail(request, env, 400, "invalid_coordinates");
+  const telemetry = parseTelemetry(body);
+  if (!telemetry) return fail(request, env, 400, "invalid_telemetry");
+  let label;
+  if (Object.prototype.hasOwnProperty.call(body, "label")) {
+    label = cleanText(body.label, 40);
+    if (label === null) return fail(request, env, 400, "invalid_label");
+  }
+  const found = await liveShareForOwner(request, env, id, body, "live_update");
+  if (found.response) return found.response;
+  const { row, now } = found;
+  if (row.status !== "active") return liveEnded(request, env, row);
+  // Écrase la position précédente : aucune ligne d'historique n'est créée.
+  // La durée n'est pas prolongée par les mises à jour.
+  await env.DB.prepare(`
+    UPDATE live_share_sessions
+    SET lat = ?, lon = ?, accuracy = ?, heading = ?, speed = ?, label = ?, updated_at = ?
+    WHERE id = ? AND status = 'active'
+  `).bind(coords.lat, coords.lon,
+    telemetry.accuracy === undefined ? row.accuracy : telemetry.accuracy,
+    telemetry.heading === undefined ? row.heading : telemetry.heading,
+    telemetry.speed === undefined ? row.speed : telemetry.speed,
+    label === undefined ? row.label : label, now, id).run();
+  const updated = await env.DB.prepare("SELECT * FROM live_share_sessions WHERE id = ?").bind(id).first();
+  return json(request, env, 200, { session: publicLiveSession(updated, true) });
+}
+async function stopLiveShare(request, env, id) {
+  const { body, response } = await readBody(request, env);
+  if (response) return response;
+  const found = await liveShareForOwner(request, env, id, body, "live_stop");
+  if (found.response) return found.response;
+  const { row, now } = found;
+  if (row.status === "expired") return liveEnded(request, env, row);
+  if (row.status === "active") {
+    // Révocation immédiate et effacement de la position stockée.
+    await env.DB.prepare(`
+      UPDATE live_share_sessions
+      SET status = 'stopped', lat = NULL, lon = NULL, accuracy = NULL,
+          heading = NULL, speed = NULL, stopped_at = ?, updated_at = ?
+      WHERE id = ?
+    `).bind(now, now, id).run();
+  }
+  const stopped = await env.DB.prepare("SELECT * FROM live_share_sessions WHERE id = ?").bind(id).first();
+  return json(request, env, 200, { session: publicLiveSession(stopped, true) });
+}
+async function getLiveShare(request, env, selector) {
+  // Lecture par lien secret (id) ou code court, sans compte ni jeton.
+  // Seuls les échecs comptent dans l'anti-force-brute (par IP hachée).
+  const now = Date.now();
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const reader = await sha256(await actorSalt(env) + ":live-read:" + ip);
+  const failures = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM community_report_rate_events WHERE actor_hash = ? AND action = 'live_read' AND created_at > ?"
+  ).bind(reader, now - 3600000).first();
+  if (Number(failures.n) >= RATE_LIMITS.live_read) {
+    return fail(request, env, 429, "live_read_rate_limited");
+  }
+  let row = null;
+  if (selector.code !== undefined) {
+    const code = normalizeLiveCode(selector.code);
+    if (code) row = await env.DB.prepare("SELECT * FROM live_share_sessions WHERE code = ?").bind(code).first();
+  } else {
+    row = await env.DB.prepare("SELECT * FROM live_share_sessions WHERE id = ?").bind(selector.id).first();
+  }
+  if (!row) {
+    await env.DB.prepare(
+      "INSERT INTO community_report_rate_events (actor_hash, action, created_at) VALUES (?, 'live_read', ?)"
+    ).bind(reader, now).run();
+    return fail(request, env, 404, "live_share_not_found");
+  }
+  await expireLiveIfNeeded(env, row, now);
+  if (row.status !== "active") return liveEnded(request, env, row);
+  return json(request, env, 200, { session: publicLiveSession(row, false) });
+}
+
+/* ---------- Prix de carburant / recharge communautaires ----------
+   Prix déclarés par les automobilistes, expirés après 7 jours, confirmés
+   ou signalés par d'autres appareils ; 3 abus distincts masquent le prix. */
+function parseFuelPrice(body) {
+  const placeKey = typeof body.placeKey === "string" ? body.placeKey.trim() : "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(placeKey) || placeKey.includes("://")) return null;
+  const name = cleanText(body.name, 80);
+  if (!name) return null;
+  const description = cleanText(body.description, 80);
+  if (description === null) return null;
+  const coords = parseCoords(body);
+  if (!coords) return null;
+  if (!FUEL_TYPES.includes(body.fuelType)) return null;
+  const unit = FUEL_UNITS[String(body.unit || "").trim().toLowerCase()];
+  if (!unit) return null;
+  // Cohérence type/unité : électricité en kWh, carburants en l ou gal.
+  if ((body.fuelType === "electric") !== (unit === "kWh")) return null;
+  const currency = String(body.currency || "").trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency) || (ISO_CURRENCIES && !ISO_CURRENCIES.has(currency))) return null;
+  const rawPrice = parseNumber(body.price);
+  const maxPrice = SMALL_PRICE_CURRENCIES.has(currency)
+    ? (unit === "gal" ? 30 : body.fuelType === "electric" ? 10 : 20)
+    : 100000;
+  if (!Number.isFinite(rawPrice) || rawPrice <= 0 || rawPrice > maxPrice) return null;
+  const price = Math.round(rawPrice * 100000) / 100000;
+  if (price <= 0) return null;
+  return {
+    placeKey, name, description, lat: coords.lat, lon: coords.lon,
+    fuelType: body.fuelType, price, currency, unit
+  };
+}
+function publicFuelPrice(row, distance, now) {
+  const out = {
+    id: row.id,
+    place_key: row.place_key,
+    name: row.name,
+    description: row.description || "",
+    lat: row.lat, lon: row.lon,
+    fuel_type: row.fuel_type,
+    price: row.price,
+    currency: row.currency,
+    unit: row.unit,
+    status: row.status,
+    created_at: new Date(row.created_at).toISOString(),
+    updated_at: new Date(row.updated_at).toISOString(),
+    expires_at: new Date(row.expires_at).toISOString(),
+    age_seconds: Math.max(0, Math.floor(((now || Date.now()) - row.updated_at) / 1000)),
+    confirmation_count: Number(row.confirmation_count || 0),
+    abuse_count: Number(row.abuse_count || 0),
+    last_confirmed_at: row.last_confirmed_at
+      ? new Date(row.last_confirmed_at).toISOString() : null
+  };
+  if (distance != null) out.distance_m = Math.round(distance);
+  return out;
+}
+async function fuelPriceWithCounts(env, id) {
+  return env.DB.prepare(`
+    SELECT p.*,
+      (SELECT COUNT(*) FROM fuel_price_confirmations c WHERE c.price_id = p.id) AS confirmation_count,
+      (SELECT MAX(c.created_at) FROM fuel_price_confirmations c WHERE c.price_id = p.id) AS last_confirmed_at,
+      (SELECT COUNT(*) FROM fuel_price_abuse a WHERE a.price_id = p.id) AS abuse_count
+    FROM fuel_prices p WHERE p.id = ?
+  `).bind(id).first();
+}
+async function createFuelPrice(request, env) {
+  const { body, response } = await readBody(request, env);
+  if (response) return response;
+  if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  const parsed = parseFuelPrice(body);
+  if (!parsed) return fail(request, env, 400, "invalid_fuel_price");
+  const now = Date.now();
+  const actor = await actorHash(request, env, body.deviceToken);
+  if (!await checkRate(env, actor, "fuel_create", now)) {
+    return fail(request, env, 429, "fuel_create_rate_limited");
+  }
+  const expiresAt = now + 7 * 86400000;
+  // Même appareil + même lieu/type : met à jour son prix au lieu d'empiler
+  // des doublons. Un prix masqué par abus ne peut pas être republié ainsi.
+  const own = await env.DB.prepare(`
+    SELECT * FROM fuel_prices
+    WHERE creator_hash = ? AND place_key = ? AND fuel_type = ? AND expires_at > ?
+    ORDER BY updated_at DESC LIMIT 1
+  `).bind(actor, parsed.placeKey, parsed.fuelType, now).first();
+  if (own && own.status === "hidden") return fail(request, env, 409, "fuel_price_hidden");
+  let id, updated = false;
+  if (own) {
+    updated = true;
+    id = own.id;
+    const priceChanged = own.price !== parsed.price ||
+      own.currency !== parsed.currency || own.unit !== parsed.unit;
+    const statements = [env.DB.prepare(`
+      UPDATE fuel_prices
+      SET name = ?, description = ?, lat = ?, lon = ?, price = ?, currency = ?,
+          unit = ?, updated_at = ?, expires_at = ?
+      WHERE id = ?
+    `).bind(parsed.name, parsed.description, parsed.lat, parsed.lon, parsed.price,
+      parsed.currency, parsed.unit, now, expiresAt, id)];
+    // Les confirmations portaient sur l'ancien prix ; les abus restent.
+    if (priceChanged) {
+      statements.push(env.DB.prepare("DELETE FROM fuel_price_confirmations WHERE price_id = ?").bind(id));
+    }
+    await env.DB.batch(statements);
+  } else {
+    id = crypto.randomUUID();
+    await env.DB.prepare(`
+      INSERT INTO fuel_prices
+        (id, place_key, name, description, lat, lon, fuel_type, price, currency,
+         unit, status, creator_hash, created_at, updated_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+    `).bind(id, parsed.placeKey, parsed.name, parsed.description, parsed.lat, parsed.lon,
+      parsed.fuelType, parsed.price, parsed.currency, parsed.unit, actor,
+      now, now, expiresAt).run();
+  }
+  const row = await fuelPriceWithCounts(env, id);
+  return json(request, env, updated ? 200 : 201,
+    { fuelPrice: publicFuelPrice(row, null, now), updated });
+}
+async function listFuelPrices(request, env, url) {
+  const latParam = url.searchParams.get("lat"), lonParam = url.searchParams.get("lon");
+  const lat = latParam == null ? NaN : Number(latParam);
+  const lon = lonParam == null ? NaN : Number(lonParam);
+  if (!validCoords(lat, lon)) return fail(request, env, 400, "invalid_coordinates");
+  const fuelType = url.searchParams.get("fuelType") || "";
+  if (fuelType && !FUEL_TYPES.includes(fuelType)) return fail(request, env, 400, "invalid_fuel_type");
+  const radius = Math.min(50000, Math.max(100, Number(url.searchParams.get("radius_m")) || 25000));
+  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
+  const now = Date.now();
+  const box = bbox(lat, lon, radius);
+  const result = await env.DB.prepare(`
+    SELECT p.*,
+      (SELECT COUNT(*) FROM fuel_price_confirmations c WHERE c.price_id = p.id) AS confirmation_count,
+      (SELECT MAX(c.created_at) FROM fuel_price_confirmations c WHERE c.price_id = p.id) AS last_confirmed_at,
+      (SELECT COUNT(*) FROM fuel_price_abuse a WHERE a.price_id = p.id) AS abuse_count
+    FROM fuel_prices p
+    WHERE p.status = 'active' AND p.expires_at > ?
+      AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?
+      AND (? = '' OR p.fuel_type = ?)
+    ORDER BY p.updated_at DESC, p.created_at DESC
+    LIMIT 1000
+  `).bind(now, box.minLat, box.maxLat, box.minLon, box.maxLon, fuelType, fuelType).all();
+  // Dernier prix visible par lieu et type (un prix masqué laisse réapparaître
+  // le précédent encore valide), puis tri par distance.
+  const seen = new Set();
+  const prices = [];
+  for (const row of result.results || []) {
+    const distance = distanceM(lat, lon, row.lat, row.lon);
+    if (distance > radius) continue;
+    const key = row.place_key + "\u0000" + row.fuel_type;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    prices.push({ row, distance });
+  }
+  prices.sort((a, b) => a.distance - b.distance || b.row.updated_at - a.row.updated_at);
+  return json(request, env, 200, {
+    prices: prices.slice(0, limit).map((x) => publicFuelPrice(x.row, x.distance, now))
+  });
+}
+async function confirmFuelPrice(request, env, id) {
+  const { body, response } = await readBody(request, env);
+  if (response) return response;
+  if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  const now = Date.now();
+  const actor = await actorHash(request, env, body.deviceToken);
+  if (!await checkRate(env, actor, "fuel_confirm", now)) {
+    return fail(request, env, 429, "fuel_confirm_rate_limited");
+  }
+  const row = await env.DB.prepare("SELECT * FROM fuel_prices WHERE id = ?").bind(id).first();
+  if (!row || row.status !== "active" || row.expires_at <= now) {
+    return fail(request, env, 404, "fuel_price_not_found");
+  }
+  if (row.creator_hash === actor) return fail(request, env, 400, "cannot_confirm_own_fuel_price");
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO fuel_price_confirmations (price_id, actor_hash, created_at) VALUES (?, ?, ?)"
+  ).bind(id, actor, now).run();
+  const updated = await fuelPriceWithCounts(env, id);
+  return json(request, env, 200, { fuelPrice: publicFuelPrice(updated, null, now) });
+}
+async function abuseFuelPrice(request, env, id) {
+  const { body, response } = await readBody(request, env);
+  if (response) return response;
+  if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  const now = Date.now();
+  const actor = await actorHash(request, env, body.deviceToken);
+  if (!await checkRate(env, actor, "fuel_abuse", now)) {
+    return fail(request, env, 429, "fuel_abuse_rate_limited");
+  }
+  const row = await env.DB.prepare("SELECT * FROM fuel_prices WHERE id = ?").bind(id).first();
+  if (!row || row.status !== "active" || row.expires_at <= now) {
+    return fail(request, env, 404, "fuel_price_not_found");
+  }
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO fuel_price_abuse (price_id, actor_hash, created_at) VALUES (?, ?, ?)"
+  ).bind(id, actor, now).run();
+  const countRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM fuel_price_abuse WHERE price_id = ?"
+  ).bind(id).first();
+  if (Number(countRow.n) >= 3) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE fuel_prices SET status = 'hidden', updated_at = ? WHERE id = ?").bind(now, id),
+      env.DB.prepare(
+        "INSERT INTO capnord_moderation_log (report_id, action, note, created_at) VALUES (?, 'fuel_auto_hidden', '3 signalements abus distincts', ?)"
+      ).bind(id, now)
+    ]);
+  }
+  const updated = await fuelPriceWithCounts(env, id);
+  return json(request, env, 200, { fuelPrice: publicFuelPrice(updated, null, now) });
+}
+
 export async function cleanup(env, now = Date.now()) {
   await ensureSchema(env.DB);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM community_report_rate_events WHERE created_at < ?").bind(now - 7 * 86400000),
     env.DB.prepare("DELETE FROM community_reports WHERE expires_at < ?").bind(now - 30 * 86400000),
     env.DB.prepare("DELETE FROM capnord_moderation_log WHERE created_at < ?").bind(now - 90 * 86400000),
-    env.DB.prepare("DELETE FROM community_report_blocks WHERE created_at < ?").bind(now - 365 * 86400000)
+    env.DB.prepare("DELETE FROM community_report_blocks WHERE created_at < ?").bind(now - 365 * 86400000),
+    // Sessions live expirées : effacer la position, garder une trace
+    // « terminée » 7 jours (réponse 410), puis supprimer.
+    env.DB.prepare(
+      `UPDATE live_share_sessions
+       SET status = 'expired', lat = NULL, lon = NULL, accuracy = NULL,
+           heading = NULL, speed = NULL, updated_at = ?
+       WHERE status = 'active' AND expires_at <= ?`
+    ).bind(now, now),
+    env.DB.prepare(
+      "DELETE FROM live_share_sessions WHERE status != 'active' AND COALESCE(stopped_at, expires_at) < ?"
+    ).bind(now - 7 * 86400000),
+    // Prix expirés (7 jours) et leurs confirmations/abus.
+    env.DB.prepare(
+      "DELETE FROM fuel_price_confirmations WHERE price_id IN (SELECT id FROM fuel_prices WHERE expires_at <= ?)"
+    ).bind(now),
+    env.DB.prepare(
+      "DELETE FROM fuel_price_abuse WHERE price_id IN (SELECT id FROM fuel_prices WHERE expires_at <= ?)"
+    ).bind(now),
+    env.DB.prepare("DELETE FROM fuel_prices WHERE expires_at <= ?").bind(now)
   ]);
 }
 
@@ -522,7 +1076,7 @@ export default {
     try {
       await ensureSchema(env.DB);
       if (request.method === "GET" && url.pathname === "/health") {
-        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 5 });
+        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 6 });
       }
       if (request.method === "GET" && url.pathname === "/v1/reports") return listReports(request, env, url);
       if (request.method === "POST" && url.pathname === "/v1/reports") return createReport(request, env);
@@ -534,6 +1088,23 @@ export default {
       if (request.method === "POST" && abuse) return abuseReport(request, env, abuse[1]);
       const block = url.pathname.match(/^\/v1\/reports\/([A-Za-z0-9-]{8,64})\/block$/);
       if (request.method === "POST" && block) return blockReporter(request, env, block[1]);
+      if (request.method === "POST" && url.pathname === "/v1/live-share") return createLiveShare(request, env);
+      const liveCode = url.pathname.match(/^\/v1\/live-share\/code\/([^/]{1,32})$/);
+      if (request.method === "GET" && liveCode) {
+        return getLiveShare(request, env, { code: decodeURIComponent(liveCode[1]) });
+      }
+      const liveUpdate = url.pathname.match(/^\/v1\/live-share\/([A-Za-z0-9_-]{8,64})\/update$/);
+      if (request.method === "POST" && liveUpdate) return updateLiveShare(request, env, liveUpdate[1]);
+      const liveStop = url.pathname.match(/^\/v1\/live-share\/([A-Za-z0-9_-]{8,64})\/stop$/);
+      if (request.method === "POST" && liveStop) return stopLiveShare(request, env, liveStop[1]);
+      const liveGet = url.pathname.match(/^\/v1\/live-share\/([A-Za-z0-9_-]{8,64})$/);
+      if (request.method === "GET" && liveGet) return getLiveShare(request, env, { id: liveGet[1] });
+      if (request.method === "GET" && url.pathname === "/v1/fuel-prices") return listFuelPrices(request, env, url);
+      if (request.method === "POST" && url.pathname === "/v1/fuel-prices") return createFuelPrice(request, env);
+      const fuelConfirm = url.pathname.match(/^\/v1\/fuel-prices\/([A-Za-z0-9-]{8,64})\/confirm$/);
+      if (request.method === "POST" && fuelConfirm) return confirmFuelPrice(request, env, fuelConfirm[1]);
+      const fuelAbuse = url.pathname.match(/^\/v1\/fuel-prices\/([A-Za-z0-9-]{8,64})\/abuse$/);
+      if (request.method === "POST" && fuelAbuse) return abuseFuelPrice(request, env, fuelAbuse[1]);
       return fail(request, env, 404, "not_found");
     } catch (err) {
       return fail(request, env, 500, "server_error");

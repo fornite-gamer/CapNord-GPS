@@ -3,23 +3,25 @@
    Les fichiers de l'app sont demandés au réseau d'abord afin qu'une PWA
    installée ne reste pas coincée sur un ancien JavaScript. Le cache ne sert
    que de repli hors ligne. Tuiles et APIs restent toujours au réseau. */
-const CACHE = "capnord-gps-v10";
+const CACHE = "capnord-gps-v11";
 const SHELL = [
   "./",
   "./index.html",
-  "./css/app.css?v=10",
-  "./js/config.js?v=10",
-  "./js/app.js?v=10",
-  "./js/i18n.js?v=10",
+  "./css/app.css?v=11",
+  "./js/config.js?v=11",
+  "./js/app.js?v=11",
+  "./js/i18n.js?v=11",
   "./manifest.webmanifest",
   "./confidentialite.html",
   "./conditions.html",
   "./suppression-donnees.html",
-  "./legal.css?v=10",
-  "./legal.js?v=10",
+  "./legal.css?v=11",
+  "./legal.js?v=11",
   "./icons/icon.svg",
   "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css",
-  "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
+  "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js",
+  "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css",
+  "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
 ];
 
 self.addEventListener("install", (e) => {
@@ -33,7 +35,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== "capnord-offline-v1").map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -54,6 +56,16 @@ function isLiveApi(url) {
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
+  if (url.hostname === "tiles.openfreemap.org") {
+    e.respondWith(caches.open("capnord-offline-v1").then(async (cache) => {
+      const hit = await cache.match(e.request);
+      if (hit) return hit;
+      const res = await fetch(e.request);
+      if (res.ok) cache.put(e.request, res.clone());
+      return res;
+    }));
+    return;
+  }
   if (isLiveApi(url)) return;
 
   if (e.request.mode === "navigate") {

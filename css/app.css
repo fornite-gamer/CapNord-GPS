@@ -151,3 +151,13 @@ footer{margin-top:1.2rem}
 @media(max-width:420px){.report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#tabs button{font-size:.72rem}}
 
 .legal-links a{color:var(--blue2);font-weight:700}
+
+/* Version 11 — 8 ajouts */
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.grid2 label{display:flex;flex-direction:column;gap:.25rem}
+.warning-text{color:#ffb3ba}.share-code{font-size:1.35rem;letter-spacing:.12em;color:#fff;background:#7a0d18;border:1px solid #ff2b3a;border-radius:.5rem;padding:.15rem .5rem}
+.sos-card{border-color:#ff2b3a;box-shadow:0 0 0 1px rgba(255,43,58,.35)}.sos-map-btn{background:#b80f22!important;color:#fff!important}
+.live-share-card{border-color:#1e7bff}.fuel-list li{align-items:flex-start}.fuel-price{color:#7ee787;font-weight:700}
+#offlineMapOverlay{position:fixed;inset:0;z-index:2000;background:#05070d;display:flex;flex-direction:column}
+#offlineMapOverlay[hidden]{display:none}.offline-map-head{display:flex;justify-content:space-between;align-items:center;padding:.7rem;background:#081426;color:#fff;border-bottom:2px solid #ff2b3a}
+#offlineMap{flex:1;min-height:0}.quick-places .btn{flex:1}
+@media(max-width:560px){.grid2{grid-template-columns:1fr 1fr}}

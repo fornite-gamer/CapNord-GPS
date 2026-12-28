@@ -165,3 +165,11 @@ Ne pas demander aux réviseurs de conduire ni de publier une adresse personnelle
 
 Ne jamais envoyer dans le chat : mot de passe Google, code de vérification,
 carte, pièce d’identité, keystore ou mots de passe de clé.
+
+## Version 11 (8 ajouts) — impact Sécurité des données
+- Partage de position en temps réel **seulement après consentement**, session temporaire Cloudflare D1 (position actuelle écrasée, sans historique), lien/code, arrêt/révocation, expiration 15 min–8 h. À déclarer : position précise partagée avec le fournisseur (Cloudflare) pendant la session, supprimée/effacée à l’arrêt ou l’expiration.
+- Prix essence/recharge communautaires datés (7 jours) dans D1; lieux OpenStreetMap/Overpass; aucun prix officiel.
+- Radar RainViewer et tuiles hors ligne OpenFreeMap (zone limitée 3 000 tuiles/50 Mo, cache local, suppression) : zone affichée/téléchargée transmise au fournisseur.
+- Maison/travail/favoris, dimensions véhicule, contact d’urgence : locaux seulement.
+- Commandes vocales : reconnaissance du navigateur, audio possiblement traité par son fournisseur; à déclarer selon le moteur réel de la TWA.
+- SOS : aucun envoi automatique aux secours; appel par l’utilisateur.

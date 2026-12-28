@@ -177,3 +177,14 @@ icônes PNG 192/512/maskable sont donc intégrées en data URI dans
   `legal.css`, `legal.js` — pages légales publiques en 8 langues (brouillon)
 - `google-play/` — préparation, fiche multilingue, Sécurité des données
 - `android/` — configuration Bubblewrap/TWA et modèle assetlinks
+
+## Version 11 — les 8 ajouts
+
+1. **Partage en temps réel** temporaire (15 min à 8 h), lien secret + code, arrêt/révocation, expiration, position actuelle écrasée sans historique dans Cloudflare D1.
+2. **Essence et recharge** : lieux réels OpenStreetMap/Overpass; prix seulement communautaires, datés, confirmables, expirant après 7 jours. Aucune source gratuite fiable de prix à la pompe n’est branchée; aucun prix inventé. Open Charge Map exige une clé gratuite, donc non branché sans compte/clé.
+3. **Radar météo** RainViewer (attribution affichée; gratuit personnel/petit communautaire, sans garantie; licence commerciale à revoir si usage commercial/volume).
+4. **Cartes hors ligne** OpenFreeMap par petite zone : maximum 3 000 tuiles et 50 Mo par téléchargement, 4 requêtes parallèles, taille/suppression, visionneuse MapLibre. Les tuiles OpenStreetMap.org ne sont jamais pré-téléchargées en masse. Recherche/itinéraires restent en ligne.
+5. **Maison, travail et favoris** locaux avec raccourcis.
+6. **Camion/VR** : dimensions/poids enregistrés localement et évitements péages/autoroutes/traversiers envoyés à OSRM quand acceptés, avec repli explicite. Le routage public gratuit ne garantit pas hauteur/poids/longueur.
+7. **Commandes vocales** du navigateur dans la langue choisie : maison, travail, démarrer/arrêter, destination, alertes, météo, essence, SOS. Disponibilité selon navigateur; audio possiblement traité par son fournisseur.
+8. **SOS** : numéro local selon pays détecté (911 Canada/É.-U./Mexique, 112 Europe et plusieurs pays, 999 R.-U., 000 Australie, etc.), partage consenti et contact local. CapNord ne contacte jamais les secours automatiquement.
