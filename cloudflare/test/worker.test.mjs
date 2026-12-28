@@ -227,5 +227,5 @@ test("blocage d'un signaleur masque ses signalements pour le bloqueur seulement"
   ), e);
   assert.equal((await listOther.json()).reports.length, 1);
   const health = await worker.fetch(new Request("https://capnord.test/health", { headers: origin }), e);
-  assert.equal((await health.json()).version, 4);
+  assert.equal((await health.clone().json()).version, 5);
 });

@@ -104,7 +104,7 @@ Les tests utilisent un faux D1 SQLite en mémoire : CORS, création, fusion,
 liste géo, abus, validation, anti-spam et retrait par votes.
 
 
-## Version 4 du Worker
+## Version 5 du Worker
 
 - Blocage anonyme d’un signaleur : `POST /v1/reports/:id/block`, empreintes hachées seulement, liste filtrée pour le bloqueur, nettoyage après 365 jours.
 - Migration douce de la contrainte anti-spam pour l’action `block`.

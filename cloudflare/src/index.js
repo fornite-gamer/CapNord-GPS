@@ -32,6 +32,7 @@ const SCHEMA = [
      description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 80),
      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','gone','pending_review','removed')),
      creator_hash TEXT NOT NULL,
+     creator_device_hash TEXT,
      created_at INTEGER NOT NULL,
      updated_at INTEGER NOT NULL,
      expires_at INTEGER NOT NULL
@@ -88,6 +89,11 @@ export function ensureSchema(db) {
       await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
       // Migration douce : les anciennes bases n'autorisaient pas l'action
       // anti-spam "block". Recréer seulement cette table technique si requis.
+      const reportCols = await db.prepare("PRAGMA table_info(community_reports)").all();
+      const colNames = (reportCols.results || []).map((c) => c.name);
+      if (!colNames.includes("creator_device_hash")) {
+        await db.prepare("ALTER TABLE community_reports ADD COLUMN creator_device_hash TEXT").run();
+      }
       const row = await db.prepare(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'community_report_rate_events'"
       ).first();
@@ -202,6 +208,10 @@ async function actorHash(request, env, deviceToken) {
   const ip = request.headers.get("CF-Connecting-IP") || "";
   return sha256(await actorSalt(env) + ":" + deviceToken + ":" + ip);
 }
+async function deviceHash(env, deviceToken) {
+  // Stable même si l'IP change (Wi-Fi/données mobiles) : sert au blocage.
+  return sha256(await actorSalt(env) + ":device:" + deviceToken);
+}
 async function ownerTokenHash(env, ownerToken) {
   return sha256(await actorSalt(env) + ":owner:" + ownerToken);
 }
@@ -284,6 +294,7 @@ async function listReports(request, env, url) {
   const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
   if (!validCoords(lat, lon)) return fail(request, env, 400, "invalid_coordinates");
   const actor = await actorHash(request, env, deviceToken);
+  const blocker = await deviceHash(env, deviceToken);
   const box = bbox(lat, lon, radius);
   const result = await env.DB.prepare(`
     SELECT r.*,
@@ -297,11 +308,13 @@ async function listReports(request, env, url) {
       AND r.lat BETWEEN ? AND ? AND r.lon BETWEEN ? AND ?
       AND NOT EXISTS (
         SELECT 1 FROM community_report_blocks b
-        WHERE b.blocker_hash = ? AND b.blocked_creator_hash = r.creator_hash
+        WHERE b.blocker_hash = ?
+          AND (b.blocked_creator_hash = r.creator_hash
+               OR b.blocked_creator_hash = r.creator_device_hash)
       )
     ORDER BY r.created_at DESC
     LIMIT 500
-  `).bind(actor, actor, Date.now(), box.minLat, box.maxLat, box.minLon, box.maxLon, actor).all();
+  `).bind(actor, actor, Date.now(), box.minLat, box.maxLat, box.minLon, box.maxLon, blocker).all();
   const reports = (result.results || [])
     .map((row) => ({ row, distance: distanceM(lat, lon, row.lat, row.lon) }))
     .filter((x) => x.distance <= radius)
@@ -364,9 +377,10 @@ async function createReport(request, env) {
     id = crypto.randomUUID();
     await env.DB.prepare(`
       INSERT INTO community_reports
-        (id, report_type, lat, lon, description, status, creator_hash, created_at, updated_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
-    `).bind(id, type, roundedLat, roundedLon, description, actor, now, now,
+        (id, report_type, lat, lon, description, status, creator_hash, creator_device_hash, created_at, updated_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
+    `).bind(id, type, roundedLat, roundedLon, description, actor,
+      await deviceHash(env, body.deviceToken), now, now,
       now + REPORT_TYPES[type] * 60000).run();
     if (validDeviceToken(body.ownerToken)) {
       await env.DB.prepare(
@@ -475,10 +489,13 @@ async function blockReporter(request, env, id) {
   if (!await checkRate(env, actor, "block", now)) return fail(request, env, 429, "block_rate_limited");
   const report = await env.DB.prepare("SELECT * FROM community_reports WHERE id = ?").bind(id).first();
   if (!report) return fail(request, env, 404, "report_not_found");
-  if (report.creator_hash === actor) return fail(request, env, 400, "cannot_block_self");
+  const blocker = await deviceHash(env, body.deviceToken);
+  if (report.creator_hash === actor || report.creator_device_hash === blocker) {
+    return fail(request, env, 400, "cannot_block_self");
+  }
   await env.DB.prepare(
     "INSERT OR IGNORE INTO community_report_blocks (blocker_hash, blocked_creator_hash, created_at) VALUES (?, ?, ?)"
-  ).bind(actor, report.creator_hash, now).run();
+  ).bind(blocker, report.creator_device_hash || report.creator_hash, now).run();
   return json(request, env, 200, { blocked: true, report: { id, status: report.status } });
 }
 
@@ -505,7 +522,7 @@ export default {
     try {
       await ensureSchema(env.DB);
       if (request.method === "GET" && url.pathname === "/health") {
-        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 4 });
+        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 5 });
       }
       if (request.method === "GET" && url.pathname === "/v1/reports") return listReports(request, env, url);
       if (request.method === "POST" && url.pathname === "/v1/reports") return createReport(request, env);
