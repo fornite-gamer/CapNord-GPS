@@ -1,14 +1,15 @@
 "use strict";
-/* CapNord GPS — coquille hors ligne.
-   On met en cache l'application elle-même, pas les tuiles de carte du monde :
-   la carte, la recherche et les itinéraires demandent Internet. */
-const CACHE = "capnord-gps-v2";
+/* CapNord GPS v3 — coquille hors ligne et mises à jour fiables.
+   Les fichiers de l'app sont demandés au réseau d'abord afin qu'une PWA
+   installée ne reste pas coincée sur un ancien JavaScript. Le cache ne sert
+   que de repli hors ligne. Tuiles et APIs restent toujours au réseau. */
+const CACHE = "capnord-gps-v3";
 const SHELL = [
   "./",
   "./index.html",
-  "./css/app.css",
-  "./js/app.js",
-  "./js/i18n.js",
+  "./css/app.css?v=3",
+  "./js/app.js?v=3",
+  "./js/i18n.js?v=3",
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css",
@@ -31,26 +32,59 @@ self.addEventListener("activate", (e) => {
   );
 });
 
+self.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "SKIP_WAITING") self.skipWaiting();
+});
+
+function isLiveApi(url) {
+  return url.hostname.endsWith("tile.openstreetmap.org") ||
+    url.hostname === "nominatim.openstreetmap.org" ||
+    url.hostname === "photon.komoot.io" ||
+    url.hostname === "routing.openstreetmap.de" ||
+    url.hostname === "overpass-api.de";
+}
+
 self.addEventListener("fetch", (e) => {
+  if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
-  // Tuiles et APIs : toujours le réseau, jamais de fausse donnée en cache.
-  if (url.hostname.endsWith("tile.openstreetmap.org") ||
-      url.hostname === "nominatim.openstreetmap.org" ||
-      url.hostname === "photon.komoot.io" ||
-      url.hostname === "routing.openstreetmap.de" ||
-      url.hostname === "overpass-api.de") {
-    return;
-  }
+  if (isLiveApi(url)) return;
+
   if (e.request.mode === "navigate") {
     e.respondWith(
-      fetch(e.request).catch(() => caches.match("./index.html"))
+      fetch(e.request)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put("./index.html", copy));
+          return res;
+        })
+        .catch(() => caches.match("./index.html", { ignoreSearch: true }))
     );
     return;
   }
+
+  if (url.origin === self.location.origin) {
+    // Réseau d'abord pour HTML/CSS/JS/manifest : les correctifs arrivent
+    // sans devoir désinstaller la PWA. Repli cache si hors ligne.
+    e.respondWith(
+      fetch(e.request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(e.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(e.request, { ignoreSearch: true }))
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
+      if (res.ok || res.type === "opaque") {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy));
+      }
       return res;
     }))
   );

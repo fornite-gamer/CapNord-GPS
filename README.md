@@ -9,11 +9,13 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
 - **Carte internationale réelle** OpenStreetMap (Leaflet) : noms de rues et d'autoroutes,
   zoom, recentrage, position du téléphone avec permission explicite, précision,
   vitesse et cap quand l'appareil les fournit.
-- **Recherche d'adresse/lieu internationale robuste** : suggestions Photon
-  (Komoot, données OpenStreetMap) pendant la frappe avec debounce, normalisation
-  des accents et abréviations (rue/boul./av./St/Dr…), puis à la recherche
-  explicite requêtes Nominatim structurées et replis sans numéro civique
-  (rue + ville, résultat marqué approximatif). Biais de proximité seulement si
+- **Recherche d'adresse/lieu internationale robuste (version 3)** : suggestions dès
+  3 caractères via Photon (Komoot, données OpenStreetMap), debounce 350 ms,
+  normalisation des accents et abréviations (rue/boul./av./St/Dr…). Si Photon ne
+  trouve rien ou ne confirme pas le numéro civique, repli automatique limité vers
+  Nominatim structuré, puis rue + ville sans numéro (résultat marqué approximatif).
+  Choisir un résultat remplace la destination et invalide l'ancien itinéraire.
+  Biais de proximité seulement si
   la position est déjà activée, arrondie à ~1 km. Toucher la carte choisit une
   destination et retrouve le nom de la rue (reverse geocoding).
 - **Itinéraires réels** voiture / vélo / à pied via OSRM (serveurs FOSSGIS
@@ -33,8 +35,10 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
 - **Livraison** : liste d'arrêts locale, ordre manuel (monter/descendre), marquer livré,
   optimisation simple (plus proche voisin), itinéraire de tournée réel via OSRM.
 - **Sentiers** : enregistrement de trace GPS locale, distance, export **GPX**.
-- **Installable** : manifeste + service worker + icônes. Hors ligne, la coquille de
-  l'application s'ouvre; la carte, la recherche et les itinéraires demandent Internet
+- **Installable et mise à jour fiable** : manifeste + service worker + icônes,
+  version visible en bas de page, bouton de vérification, bannière de mise à jour,
+  assets versionnés et réseau d'abord pour le code de l'app. Hors ligne, la coquille
+  s'ouvre; la carte, la recherche et les itinéraires demandent Internet
   (pas de cartes du monde hors ligne promises).
 - **Signalements** (chantier, fermeture, accident, police, danger) : enregistrés
   **sur l'appareil seulement, non vérifiés**, en attendant un vrai système communautaire.
@@ -53,8 +57,8 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
 | Service | Usage | Limites à respecter | Coût |
 |---|---|---|---|
 | Tuiles OpenStreetMap | Fond de carte | Politique d'usage OSM : pas de téléchargement massif, attribution obligatoire (affichée) | Gratuit |
-| Photon (Komoot) | Suggestions d'adresses pendant la frappe | Service public à usage raisonnable, debounce 400 ms, cache de session | Gratuit |
-| Nominatim | Recherche explicite structurée + nom de rue | Max ~1 requête/seconde, aucune autocomplétion; replis limités | Gratuit |
+| Photon (Komoot) | Suggestions d'adresses pendant la frappe | Service public à usage raisonnable, debounce 350 ms, cache de session | Gratuit |
+| Nominatim | Repli structuré si Photon échoue + nom de rue | Max ~1 requête/seconde, replis limités et annulés si la frappe change | Gratuit |
 | OSRM FOSSGIS | Itinéraires auto/vélo/piéton | Serveur communautaire, usage raisonnable, pas de garantie | Gratuit |
 | Overpass | Lieux autour | Requêtes limitées (rayon 3 km, 200 résultats max) | Gratuit |
 | Leaflet (cdnjs) | Bibliothèque carte | — | Gratuit |

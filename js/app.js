@@ -3,6 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
+  const APP_VERSION = "3";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -167,8 +168,27 @@
   $("#locateBtn").addEventListener("click", () => { state.follow = true; startWatch(); locateOnce(true); });
 
   /* ---------- Destination ---------- */
+  function invalidateRoute() {
+    const hadRoute = state.routes.length > 0 || state.navigating;
+    state.routes = []; state.routeIdx = 0; state.lastSpokenStep = -1;
+    state.navigating = false;
+    altLines.forEach((l) => map.removeLayer(l)); altLines = [];
+    routeLine = null;
+    ["routeSummary", "tourSummary", "startBtn", "stopBtn", "navBanner"].forEach((id) => {
+      const el = document.getElementById(id); if (el) el.hidden = true;
+    });
+    const alt = $("#alternatives"); if (alt) alt.innerHTML = "";
+    const steps = $("#stepsList"); if (steps) steps.innerHTML = "";
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    return hadRoute;
+  }
   function setDestination(lat, lon, name, center) {
+    const previous = state.dest;
+    const changed = !previous || Math.abs(previous.lat - lat) > 0.000001 ||
+      Math.abs(previous.lon - lon) > 0.000001;
+    const hadRoute = changed ? invalidateRoute() : false;
     state.dest = { lat: lat, lon: lon, name: name || t("selectedPlace") };
+    if (hadRoute) status(t("destinationChanged"));
     if (destMarker) destMarker.setLatLng([lat, lon]);
     else destMarker = L.marker([lat, lon], { icon: destIcon }).addTo(map);
     destMarker.bindPopup(escapeHtml(state.dest.name));
@@ -359,7 +379,7 @@
   function hasExact(results, parsed) {
     return !parsed.civic || results.some((r) => !r.approximate && r.housenumber);
   }
-  async function searchPlaces(q, exhaustive) {
+  async function searchPlaces(q, exhaustive, seq, onInterim) {
     const parsed = parseAddress(expandAbbreviations(q));
     const variants = queryVariants(q);
     const bias = biasPoint();
@@ -372,6 +392,7 @@
     let failures = 0, attempts = 0;
     const photonVariants = variants.slice(0, exhaustive ? 4 : 2);
     for (const variant of photonVariants) {
+      if (seq != null && seq !== searchSeq) return mergeResults(lists, parsed);
       attempts++;
       try {
         const rows = await photonSearch(variant, parsed);
@@ -381,8 +402,11 @@
       } catch (e) { failures++; }
     }
     let results = mergeResults(lists, parsed);
+    if (onInterim && seq === searchSeq) onInterim(results);
 
-    if (exhaustive && !hasExact(results, parsed)) {
+    // Repli automatique même pendant les suggestions : Photon -> Nominatim
+    // structuré -> rue/ville sans numéro. Le seq annule les anciennes frappes.
+    if (!results.length || !hasExact(results, parsed)) {
       const jobs = [];
       if (parsed.civic && parsed.city) {
         jobs.push({ street: parsed.civic + " " + parsed.street, city: parsed.city,
@@ -390,7 +414,14 @@
       }
       if (parsed.city) jobs.push({ street: parsed.street, city: parsed.city });
       variants.slice(0, 3).forEach((v) => jobs.push({ q: v }));
-      for (const job of jobs.slice(0, 4)) {
+      if (parsed.civic) {
+        const withoutNumber = cleanQuery([parsed.street, parsed.city].filter(Boolean).join(", "));
+        if (withoutNumber) jobs.push({ q: withoutNumber });
+        const stripped = cleanQuery(expandAbbreviations(q).replace(/^\d{1,6}[A-Za-z]?\s+/, ""));
+        if (stripped && stripped !== withoutNumber) jobs.push({ q: stripped });
+      }
+      for (const job of jobs.slice(0, 6)) {
+        if (seq != null && seq !== searchSeq) return results;
         Object.keys(job).forEach((k) => { if (!job[k]) delete job[k]; });
         attempts++;
         try {
@@ -422,6 +453,8 @@
         '<span class="sub">' + escapeHtml(r.name + dist + approx) + "</span>";
       li.addEventListener("click", () => {
         setDestination(r.lat, r.lon, r.name, true);
+        $("#searchInput").value = r.name;
+        status("📍 " + r.name);
         pushHistory({ lat: r.lat, lon: r.lon, name: r.name });
         list.innerHTML = "";
       });
@@ -431,25 +464,40 @@
   function doSearch(q, exhaustive) {
     q = cleanQuery(q);
     const list = $("#searchResults");
-    if (q.length < 3) { list.innerHTML = ""; return; }
+    if (q.length < 3) { searchSeq++; list.innerHTML = ""; return; }
     const seq = ++searchSeq;
-    list.innerHTML = "<li>" + escapeHtml(t("searching")) + "</li>";
-    searchPlaces(q, Boolean(exhaustive))
+    list.innerHTML = '<li class="loading">' + escapeHtml(t("searching")) + "</li>";
+    searchPlaces(q, Boolean(exhaustive), seq, (interim) => {
+      if (seq !== searchSeq) return;
+      if (interim.length) {
+        renderSearchResults(interim);
+        const note = document.createElement("li");
+        note.className = "loading";
+        note.textContent = t("searchingMore");
+        list.appendChild(note);
+      } else {
+        list.innerHTML = '<li class="loading">' + escapeHtml(t("searchingMore")) + "</li>";
+      }
+    })
       .then((results) => { if (seq === searchSeq) renderSearchResults(results); })
       .catch(() => {
-        if (seq === searchSeq) list.innerHTML = "<li>" + escapeHtml(t("searchError")) + "</li>";
+        if (seq === searchSeq) {
+          list.innerHTML = '<li class="search-error">' + escapeHtml(t("searchError")) + "</li>";
+        }
       });
   }
   $("#searchInput").addEventListener("input", (e) => {
     clearTimeout(searchTimer);
     const q = e.target.value;
-    searchTimer = setTimeout(() => doSearch(q, false), 400);
+    if (cleanQuery(q).length < 3) { searchSeq++; $("#searchResults").innerHTML = ""; return; }
+    $("#searchResults").innerHTML = '<li class="loading">' + escapeHtml(t("searching")) + "</li>";
+    searchTimer = setTimeout(() => doSearch(q, false), 350);
   });
   $("#searchBtn").addEventListener("click", () => doSearch($("#searchInput").value, true));
   $("#searchInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") doSearch(e.target.value, true);
   });
-  window.__capnordSearch = { stripAccents, expandAbbreviations, parseAddress, queryVariants };
+  window.__capnordSearch = { stripAccents, expandAbbreviations, parseAddress, queryVariants, searchPlaces, setDestination, invalidateRoute, state, version: APP_VERSION };
 
   /* ---------- Favoris / historique ---------- */
   function pushHistory(place) {
@@ -1014,10 +1062,64 @@
     deferredInstall.prompt();
     deferredInstall.userChoice.finally(() => { deferredInstall = null; $("#installBtn").hidden = true; });
   });
+  $("#appVersion").textContent = APP_VERSION;
+  let swRegistration = null, updateRequested = false, reloadingForUpdate = false;
+  function showUpdateBanner() { $("#updateBanner").hidden = false; }
+  function applyUpdate() {
+    updateRequested = true;
+    if (swRegistration && swRegistration.waiting) {
+      swRegistration.waiting.postMessage({ type: "SKIP_WAITING" });
+      setTimeout(() => { if (!reloadingForUpdate) location.reload(); }, 2500);
+    } else {
+      const url = new URL(location.href);
+      url.searchParams.set("capnordVersion", APP_VERSION + "-" + Date.now());
+      location.replace(url.toString());
+    }
+  }
+  $("#updateNowBtn").addEventListener("click", applyUpdate);
+  async function checkForUpdate(manual) {
+    if (manual) status(t("checkingUpdate"));
+    try {
+      const res = await fetch("service-worker.js?check=" + Date.now(), { cache: "no-store" });
+      const text = res.ok ? await res.text() : "";
+      const m = text.match(/capnord-gps-v(\d+)/);
+      if (m && Number(m[1]) > Number(APP_VERSION)) { showUpdateBanner(); return true; }
+    } catch (e) {}
+    if (swRegistration) {
+      try { await swRegistration.update(); } catch (e) {}
+      if (swRegistration.waiting) { showUpdateBanner(); return true; }
+    }
+    if (manual) status("✅ " + t("upToDate") + " (" + t("version") + " " + APP_VERSION + ")");
+    return false;
+  }
+  $("#checkUpdateBtn").addEventListener("click", () => checkForUpdate(true));
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("service-worker.js").catch(() => {});
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if ((hadController || updateRequested) && !reloadingForUpdate) {
+        reloadingForUpdate = true;
+        location.reload();
+      }
     });
+    navigator.serviceWorker.register("service-worker.js", { updateViaCache: "none" })
+      .then((reg) => {
+        swRegistration = reg;
+        if (reg.waiting && navigator.serviceWorker.controller) showUpdateBanner();
+        reg.addEventListener("updatefound", () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener("statechange", () => {
+            if (worker.state === "installed" && navigator.serviceWorker.controller) showUpdateBanner();
+          });
+        });
+        checkForUpdate(false);
+        setInterval(() => checkForUpdate(false), 5 * 60 * 1000);
+      }).catch(() => {});
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) checkForUpdate(false);
+    });
+    window.addEventListener("online", () => checkForUpdate(false));
+    window.addEventListener("focus", () => checkForUpdate(false));
   }
 
   applyI18n();
