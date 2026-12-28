@@ -66,12 +66,12 @@ Mettre l'adresse publique reçue dans `../js/config.js` :
 
 ```js
 window.CAPNORD_CONFIG = {
-  reportsApiUrl: "https://capnord-gps-alertes.<sous-domaine>.workers.dev"
+  reportsApiUrl: "https://capnord-gps-alertes.beaulieuroger98.workers.dev"
 };
 ```
 
-Publier, rouvrir CapNord GPS, vérifier **Version 7** (ou la version alors
-publiée) et **Partage communautaire actif** dans Alertes. Tester ensuite avec
+Fait le 2026-12-27 : Version 7 publiée avec cette adresse. Rouvrir
+CapNord GPS et vérifier **Partage communautaire actif** dans Alertes. Tester ensuite avec
 deux appareils/navigateurs : création, actualisation, encore là/plus là,
 abus, expiration.
 

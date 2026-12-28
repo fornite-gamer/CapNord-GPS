@@ -40,7 +40,7 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
   assets versionnés et réseau d'abord pour le code de l'app. Hors ligne, la coquille
   s'ouvre; la carte, la recherche et les itinéraires demandent Internet
   (pas de cartes du monde hors ligne promises).
-- **Signalements communautaires (versions 5-6)** : onglet **Alertes** et bouton ⚠️
+- **Signalements communautaires (version 7, partage actif)** : onglet **Alertes** et bouton ⚠️
   sur la carte; 8 gros boutons rapides — chantier, police, accident, fermeture,
   trafic, danger, véhicule arrêté, météo. Le point (position ou centre de la
   carte) n'est envoyé qu'après consentement explicite; description courte
@@ -49,10 +49,10 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
   chantier 7 jours; prolongation bornée par confirmations). Carte et liste
   près de moi / sur mon trajet (≤ 500 m du tracé) / carte visible,
   confirmations **encore là / plus là**, signalement d'abus et alerte vocale
-  à proximité pendant la navigation. **Tant que le Worker Cloudflare n'est
-  pas déployé et son adresse publique mise dans `js/config.js`, l'app affiche
-  « partage pas encore activé » et les signalements restent privés sur
-  l'appareil.**
+  à proximité pendant la navigation. **Le Worker Cloudflare gratuit est
+  déployé et son adresse publique est dans `js/config.js` : les signalements
+  sont partagés entre automobilistes (modération réactive, expiration
+  automatique).**
 
 ## Ce qui n'est PAS branché (jamais inventé)
 
@@ -60,12 +60,9 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
   source officielle gratuite et mondiale n'est branchée. Les alertes sont
   communautaires et non officielles. Pistes futures : données ouvertes du
   Québec/Canada (511), TomTom/HERE/Google (payants).
-- **Partage communautaire entre automobilistes** : backend Cloudflare
-  Workers + D1 prêt dans `cloudflare/`, mais pas encore activé tant que
-  Sylvain n'a pas créé son compte Cloudflare gratuit, déployé le Worker depuis
-  GitHub et fourni son adresse publique `workers.dev` à mettre dans
-  `js/config.js`. Supabase gratuit est déjà à sa limite de 2 projets actifs;
-  l'ancien SQL reste seulement comme alternative documentée.
+- **Alertes officielles en direct** : les signalements partagés sont
+  communautaires et non vérifiés par une autorité; ce n'est pas un flux
+  officiel trafic/police/chantiers.
 - **Suivi de personnes en temps réel** : demande un serveur (comptes, consentement,
   révocation). Phase suivante possible séparément; ce n'est pas le rôle du
   Worker d'alertes anonymes.
@@ -81,7 +78,7 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
 | OSRM FOSSGIS | Itinéraires auto/vélo/piéton | Serveur communautaire, usage raisonnable, pas de garantie | Gratuit |
 | Overpass | Lieux autour | Requêtes limitées (rayon 3 km, 200 résultats max) | Gratuit |
 | Leaflet (cdnjs) | Bibliothèque carte | — | Gratuit |
-| Cloudflare Workers + D1 (à activer) | Signalements communautaires partagés | 100 000 requêtes Worker/jour; D1 5 M lignes lues et 100 000 écrites/jour, 5 Go | Gratuit, limites dures sans carte |
+| Cloudflare Workers + D1 (actif) | Signalements communautaires partagés | 100 000 requêtes Worker/jour; D1 5 M lignes lues et 100 000 écrites/jour, 5 Go | Gratuit, limites dures sans carte |
 
 Si l'application devient populaire, il faudra héberger ses propres tuiles/recherche
 ou passer à un fournisseur payant (ex. MapTiler, Stadia, TomTom) pour respecter les
@@ -96,8 +93,7 @@ jamais un jeton Cloudflare ou un secret.
   (texte cherché; position arrondie à ~1 km seulement si déjà activée, pour trier les résultats proches), itinéraire (départ/arrivée), lieux (centre de la zone).
   Aucune position envoyée « au cas où ».
 - Favoris, historique, arrêts et trace : stockage local du navigateur.
-- Signalements avant activation Cloudflare : stockage local privé seulement.
-  Après activation : seulement le point choisi, le type, la description
+- Signalements partagés (Cloudflare actif) : seulement le point choisi, le type, la description
   optionnelle et les confirmations sont partagés; aucun courriel, aucun suivi
   continu. Le centre utilisé pour chercher les alertes autour n'est pas
   enregistré dans les tables CapNord. Un identifiant d'appareil et l'IP sont
@@ -105,7 +101,7 @@ jamais un jeton Cloudflare ou un secret.
 - Le lien de partage contient les coordonnées dans l'adresse : ne l'envoie qu'aux
   personnes de confiance. Arrêter le partage ne retire pas un lien déjà envoyé.
 
-## Activer les signalements partagés (Cloudflare gratuit)
+## Signalements partagés (Cloudflare gratuit, activé le 2026-12-27)
 
 Le guide complet, avec comparaison Firebase/Appwrite et limites officielles,
 est dans `cloudflare/README.md`. En résumé, un écran à la fois :
@@ -165,7 +161,7 @@ icônes PNG 192/512/maskable sont donc intégrées en data URI dans
 - `index.html` — structure, 4 modes
 - `css/app.css` — bleu/noir/rouge, mobile d'abord
 - `js/app.js` — carte, recherche, itinéraires, voix, lieux, alertes, partage, livraison, sentiers
-- `js/config.js` — adresse publique du Worker Cloudflare (vide avant activation)
+- `js/config.js` — adresse publique du Worker Cloudflare (partage actif)
 - `js/i18n.js` — 8 langues, mêmes clés partout
 - `cloudflare/` — Worker + D1 gratuit choisi, tests, schéma et guide de déploiement
 - `supabase/signalements.sql` — ancienne alternative Supabase, non retenue car limite gratuite atteinte
