@@ -1,6 +1,6 @@
 "use strict";
 /* CapNord GPS — phase 1 réelle.
-   Carte OpenStreetMap/Leaflet, recherche Nominatim, itinéraires OSRM (FOSSGIS),
+   Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
   const $ = (s) => document.querySelector(s);
@@ -190,43 +190,266 @@
     }, 400);
   });
 
-  /* ---------- Recherche Nominatim (debounce, 1 req à la fois) ---------- */
-  let searchTimer = null, searchSeq = 0;
-  function doSearch(q) {
-    q = (q || "").trim();
+  /* ---------- Recherche robuste : Photon + Nominatim ----------
+     Photon (Komoot, données OSM) sert aux suggestions pendant la frappe.
+     Nominatim n'est appelé qu'à la recherche explicite, au plus ~1 req/s,
+     avec requêtes structurées puis replis. La position de biais est arrondie
+     à 2 décimales (~1 km) et seulement si l'utilisateur l'a déjà activée. */
+  let searchTimer = null, searchSeq = 0, lastNominatimAt = 0;
+  const searchCache = new Map();
+
+  function stripAccents(s) {
+    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+  function cleanQuery(s) {
+    return String(s || "").replace(/\s+/g, " ").replace(/\s*,\s*/g, ", ").trim();
+  }
+  const ABBREV = {
+    r: "rue", boul: "boulevard", bd: "boulevard", blvd: "boulevard",
+    av: "avenue", ave: "avenue", ch: "chemin", rte: "route", mtee: "montée",
+    imp: "impasse", pl: "place", sq: "square", ste: "sainte",
+    rd: "road", ln: "lane", ct: "court", hwy: "highway", pkwy: "parkway",
+    cres: "crescent", terr: "terrace", str: "strasse", c: "calle", cl: "calle"
+  };
+  function expandAbbreviations(s) {
+    let out = " " + cleanQuery(s).replace(/\./g, " ") + " ";
+    Object.keys(ABBREV).forEach((abbr) => {
+      out = out.replace(new RegExp("\\b" + abbr + "\\b", "gi"), ABBREV[abbr]);
+    });
+    // Directions cardinales en fin de segment (ex. « Saint-Joseph E, Québec »)
+    if (lang === "fr") {
+      out = out.replace(/\bE(?=\s*(,|$))/g, "Est").replace(/\bO(?=\s*(,|$))/g, "Ouest")
+               .replace(/\bN(?=\s*(,|$))/g, "Nord").replace(/\bS(?=\s*(,|$))/g, "Sud");
+    }
+    return cleanQuery(out);
+  }
+  function parseAddress(q) {
+    const segments = cleanQuery(q).split(",").map((x) => x.trim()).filter(Boolean);
+    const first = segments[0] || "";
+    let civic = null, street = first;
+    let m = first.match(/^(\d{1,6}[A-Za-z]?)\s+(.+)$/);
+    if (m) { civic = m[1]; street = m[2]; }
+    else {
+      m = first.match(/^(.+?)\s+(\d{1,6}[A-Za-z]?)$/);
+      if (m && /[A-Za-zÀ-ÿ]/.test(m[1])) { street = m[1]; civic = m[2]; }
+    }
+    return {
+      civic: civic, street: street,
+      city: segments.length > 1 ? segments[segments.length - 1] : "",
+      region: segments.length > 2 ? segments[segments.length - 2] : "",
+      segments: segments
+    };
+  }
+  function queryVariants(q) {
+    const original = cleanQuery(q);
+    const expanded = expandAbbreviations(original);
+    const variants = [original, expanded, stripAccents(expanded)];
+    // « St » ambigu : saint (fr) ou street (en); « Dr » : docteur ou drive.
+    if (/\bst\b/i.test(original)) {
+      variants.push(expandAbbreviations(original.replace(/\bst\b/gi, "saint")));
+      variants.push(expandAbbreviations(original.replace(/\bst\b/gi, "street")));
+    }
+    if (/\bdr\b/i.test(original)) {
+      variants.push(expandAbbreviations(original.replace(/\bdr\b/gi, "docteur")));
+      variants.push(expandAbbreviations(original.replace(/\bdr\b/gi, "drive")));
+    }
+    const parsed = parseAddress(expanded);
+    if (parsed.civic) {
+      // Repli sans numéro civique : rue + ville (résultat marqué approximatif)
+      variants.push(cleanQuery([parsed.street, parsed.city].filter(Boolean).join(", ")));
+      variants.push(stripAccents(cleanQuery([parsed.street, parsed.city].filter(Boolean).join(", "))));
+    }
+    const seen = new Set();
+    return variants.filter((v) => {
+      const k = stripAccents(v).toLowerCase();
+      if (!v || v.length < 3 || seen.has(k)) return false;
+      seen.add(k); return true;
+    });
+  }
+  function biasPoint() {
+    if (!state.me) return null;
+    return { lat: Math.round(state.me.lat * 100) / 100, lon: Math.round(state.me.lon * 100) / 100 };
+  }
+  function fetchJson(url, timeoutMs) {
+    const ctl = ("AbortController" in window) ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs || 9000) : null;
+    return fetch(url, ctl ? { signal: ctl.signal } : {})
+      .then((r) => { if (!r.ok) throw new Error("http " + r.status); return r.json(); })
+      .finally(() => { if (timer) clearTimeout(timer); });
+  }
+  function photonResult(feature, parsed) {
+    const p = feature.properties || {};
+    const coords = (feature.geometry && feature.geometry.coordinates) || [];
+    if (!isFinite(coords[0]) || !isFinite(coords[1])) return null;
+    const streetLine = [p.housenumber, p.street].filter(Boolean).join(" ");
+    const title = p.name && p.name !== p.street ? p.name : (streetLine || p.name || p.city || "");
+    const parts = [streetLine && streetLine !== title ? streetLine : "", p.city, p.state, p.country]
+      .filter(Boolean);
+    const name = [title].concat(parts.filter((x) => x !== title)).join(", ");
+    return {
+      lat: coords[1], lon: coords[0], name: name, title: title || name,
+      housenumber: p.housenumber || null, street: p.street || "",
+      city: p.city || "", source: "photon",
+      approximate: Boolean(parsed.civic && !p.housenumber)
+    };
+  }
+  function photonSearch(q, parsed) {
+    const params = new URLSearchParams({ q: q, limit: "8" });
+    if (["fr", "en", "de", "it"].includes(lang)) params.set("lang", lang);
+    const bias = biasPoint();
+    if (bias) { params.set("lat", bias.lat); params.set("lon", bias.lon); }
+    return fetchJson("https://photon.komoot.io/api/?" + params.toString())
+      .then((d) => (d.features || []).map((f) => photonResult(f, parsed)).filter(Boolean));
+  }
+  function nominatimResult(row, parsed) {
+    const a = row.address || {};
+    const lat = parseFloat(row.lat), lon = parseFloat(row.lon);
+    if (!isFinite(lat) || !isFinite(lon)) return null;
+    return {
+      lat: lat, lon: lon, name: row.display_name,
+      title: row.name || String(row.display_name).split(",")[0],
+      housenumber: a.house_number || null,
+      street: a.road || a.pedestrian || a.footway || "",
+      city: a.city || a.town || a.village || a.municipality || "",
+      source: "nominatim",
+      approximate: Boolean(parsed.civic && !a.house_number)
+    };
+  }
+  function nominatimSearch(params, parsed) {
+    const wait = Math.max(0, 1100 - (Date.now() - lastNominatimAt));
+    return new Promise((resolve) => setTimeout(resolve, wait)).then(() => {
+      lastNominatimAt = Date.now();
+      const p = new URLSearchParams(Object.assign({
+        format: "jsonv2", limit: "6", addressdetails: "1", "accept-language": lang
+      }, params));
+      const bias = biasPoint();
+      if (bias) {
+        p.set("viewbox", [bias.lon - 0.5, bias.lat + 0.5, bias.lon + 0.5, bias.lat - 0.5].join(","));
+        p.set("bounded", "0");
+      }
+      return fetchJson("https://nominatim.openstreetmap.org/search?" + p.toString())
+        .then((rows) => (rows || []).map((r) => nominatimResult(r, parsed)).filter(Boolean));
+    });
+  }
+  function resultScore(r, parsed) {
+    let score = 0;
+    const hay = stripAccents((r.name + " " + r.street + " " + r.city)).toLowerCase();
+    if (parsed.civic && r.housenumber &&
+        stripAccents(String(r.housenumber)).toLowerCase() === stripAccents(parsed.civic).toLowerCase()) score += 100;
+    stripAccents(parsed.street).toLowerCase().split(/[^a-z0-9]+/)
+      .filter((w) => w.length > 2)
+      .forEach((w) => { if (hay.includes(w)) score += 8; });
+    if (parsed.city && hay.includes(stripAccents(parsed.city).toLowerCase())) score += 30;
+    if (r.approximate) score -= 25;
+    if (state.me) score -= Math.min(30, Math.log10(1 + haversine(state.me, r) / 1000) * 8);
+    return score;
+  }
+  function mergeResults(lists, parsed) {
+    const byKey = new Map();
+    lists.flat().forEach((r) => {
+      const key = r.lat.toFixed(4) + "," + r.lon.toFixed(4) + "|" +
+        stripAccents(r.title).toLowerCase();
+      const old = byKey.get(key);
+      if (!old || resultScore(r, parsed) > resultScore(old, parsed)) byKey.set(key, r);
+    });
+    return Array.from(byKey.values())
+      .sort((a, b) => resultScore(b, parsed) - resultScore(a, parsed))
+      .slice(0, 8);
+  }
+  function hasExact(results, parsed) {
+    return !parsed.civic || results.some((r) => !r.approximate && r.housenumber);
+  }
+  async function searchPlaces(q, exhaustive) {
+    const parsed = parseAddress(expandAbbreviations(q));
+    const variants = queryVariants(q);
+    const bias = biasPoint();
+    const cacheKey = [lang, exhaustive ? "full" : "suggest",
+      stripAccents(cleanQuery(q)).toLowerCase(),
+      bias ? bias.lat + "," + bias.lon : ""].join("|");
+    if (searchCache.has(cacheKey)) return searchCache.get(cacheKey);
+
+    const lists = [];
+    let failures = 0, attempts = 0;
+    const photonVariants = variants.slice(0, exhaustive ? 4 : 2);
+    for (const variant of photonVariants) {
+      attempts++;
+      try {
+        const rows = await photonSearch(variant, parsed);
+        if (rows.length) lists.push(rows);
+        if (hasExact(mergeResults(lists, parsed), parsed) && lists.length) break;
+        if (!exhaustive && lists.length) break;
+      } catch (e) { failures++; }
+    }
+    let results = mergeResults(lists, parsed);
+
+    if (exhaustive && !hasExact(results, parsed)) {
+      const jobs = [];
+      if (parsed.civic && parsed.city) {
+        jobs.push({ street: parsed.civic + " " + parsed.street, city: parsed.city,
+                    state: parsed.region || undefined });
+      }
+      if (parsed.city) jobs.push({ street: parsed.street, city: parsed.city });
+      variants.slice(0, 3).forEach((v) => jobs.push({ q: v }));
+      for (const job of jobs.slice(0, 4)) {
+        Object.keys(job).forEach((k) => { if (!job[k]) delete job[k]; });
+        attempts++;
+        try {
+          const rows = await nominatimSearch(job, parsed);
+          if (rows.length) lists.push(rows);
+          results = mergeResults(lists, parsed);
+          if (hasExact(results, parsed) && results.length) break;
+        } catch (e) { failures++; }
+      }
+    }
+    if (!results.length && attempts && failures === attempts) throw new Error("search service");
+    searchCache.set(cacheKey, results);
+    if (searchCache.size > 40) searchCache.delete(searchCache.keys().next().value);
+    return results;
+  }
+  function renderSearchResults(results) {
+    const list = $("#searchResults");
+    list.innerHTML = "";
+    if (!results.length) {
+      list.innerHTML = "<li>" + escapeHtml(t("noResultsAdvice")) + "</li>";
+      return;
+    }
+    results.forEach((r) => {
+      const li = document.createElement("li");
+      li.className = "clickable";
+      const dist = state.me ? " · " + fmtDist(haversine(state.me, r)) : "";
+      const approx = r.approximate ? " · 📍 " + t("approxAddress") : "";
+      li.innerHTML = "<strong>" + escapeHtml(r.title) + "</strong>" +
+        '<span class="sub">' + escapeHtml(r.name + dist + approx) + "</span>";
+      li.addEventListener("click", () => {
+        setDestination(r.lat, r.lon, r.name, true);
+        pushHistory({ lat: r.lat, lon: r.lon, name: r.name });
+        list.innerHTML = "";
+      });
+      list.appendChild(li);
+    });
+  }
+  function doSearch(q, exhaustive) {
+    q = cleanQuery(q);
     const list = $("#searchResults");
     if (q.length < 3) { list.innerHTML = ""; return; }
     const seq = ++searchSeq;
     list.innerHTML = "<li>" + escapeHtml(t("searching")) + "</li>";
-    fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&addressdetails=0&accept-language=" +
-          encodeURIComponent(lang) + "&q=" + encodeURIComponent(q))
-      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then((rows) => {
-        if (seq !== searchSeq) return;
-        if (!rows.length) { list.innerHTML = "<li>" + escapeHtml(t("noResults")) + "</li>"; return; }
-        list.innerHTML = "";
-        rows.forEach((r) => {
-          const li = document.createElement("li");
-          li.className = "clickable";
-          li.innerHTML = "<strong>" + escapeHtml(r.name || r.display_name.split(",")[0]) + "</strong>" +
-                         '<span class="sub">' + escapeHtml(r.display_name) + "</span>";
-          li.addEventListener("click", () => {
-            setDestination(parseFloat(r.lat), parseFloat(r.lon), r.display_name, true);
-            pushHistory({ lat: parseFloat(r.lat), lon: parseFloat(r.lon), name: r.display_name });
-            list.innerHTML = "";
-          });
-          list.appendChild(li);
-        });
-      })
-      .catch(() => { if (seq === searchSeq) list.innerHTML = "<li>" + escapeHtml(t("searchError")) + "</li>"; });
+    searchPlaces(q, Boolean(exhaustive))
+      .then((results) => { if (seq === searchSeq) renderSearchResults(results); })
+      .catch(() => {
+        if (seq === searchSeq) list.innerHTML = "<li>" + escapeHtml(t("searchError")) + "</li>";
+      });
   }
   $("#searchInput").addEventListener("input", (e) => {
     clearTimeout(searchTimer);
     const q = e.target.value;
-    searchTimer = setTimeout(() => doSearch(q), 650);
+    searchTimer = setTimeout(() => doSearch(q, false), 400);
   });
-  $("#searchBtn").addEventListener("click", () => doSearch($("#searchInput").value));
-  $("#searchInput").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(e.target.value); });
+  $("#searchBtn").addEventListener("click", () => doSearch($("#searchInput").value, true));
+  $("#searchInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doSearch(e.target.value, true);
+  });
+  window.__capnordSearch = { stripAccents, expandAbbreviations, parseAddress, queryVariants };
 
   /* ---------- Favoris / historique ---------- */
   function pushHistory(place) {

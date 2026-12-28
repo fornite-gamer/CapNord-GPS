@@ -2,7 +2,7 @@
 /* CapNord GPS — coquille hors ligne.
    On met en cache l'application elle-même, pas les tuiles de carte du monde :
    la carte, la recherche et les itinéraires demandent Internet. */
-const CACHE = "capnord-gps-v1";
+const CACHE = "capnord-gps-v2";
 const SHELL = [
   "./",
   "./index.html",
@@ -36,6 +36,7 @@ self.addEventListener("fetch", (e) => {
   // Tuiles et APIs : toujours le réseau, jamais de fausse donnée en cache.
   if (url.hostname.endsWith("tile.openstreetmap.org") ||
       url.hostname === "nominatim.openstreetmap.org" ||
+      url.hostname === "photon.komoot.io" ||
       url.hostname === "routing.openstreetmap.de" ||
       url.hostname === "overpass-api.de") {
     return;

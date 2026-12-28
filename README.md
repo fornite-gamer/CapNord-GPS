@@ -9,9 +9,13 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
 - **Carte internationale réelle** OpenStreetMap (Leaflet) : noms de rues et d'autoroutes,
   zoom, recentrage, position du téléphone avec permission explicite, précision,
   vitesse et cap quand l'appareil les fournit.
-- **Recherche d'adresse/lieu internationale** via Nominatim (OpenStreetMap),
-  avec délai anti-spam (debounce 650 ms, 1 requête à la fois). Toucher la carte
-  choisit une destination et retrouve le nom de la rue (reverse geocoding).
+- **Recherche d'adresse/lieu internationale robuste** : suggestions Photon
+  (Komoot, données OpenStreetMap) pendant la frappe avec debounce, normalisation
+  des accents et abréviations (rue/boul./av./St/Dr…), puis à la recherche
+  explicite requêtes Nominatim structurées et replis sans numéro civique
+  (rue + ville, résultat marqué approximatif). Biais de proximité seulement si
+  la position est déjà activée, arrondie à ~1 km. Toucher la carte choisit une
+  destination et retrouve le nom de la rue (reverse geocoding).
 - **Itinéraires réels** voiture / vélo / à pied via OSRM (serveurs FOSSGIS
   `routing.openstreetmap.de`) : alternatives quand disponibles, distance, durée,
   heure d'arrivée estimée, étapes avec noms de rues/autoroutes, numéros (ref),
@@ -49,7 +53,8 @@ Langue du téléphone détectée au premier passage, choix sauvegardé sur l'app
 | Service | Usage | Limites à respecter | Coût |
 |---|---|---|---|
 | Tuiles OpenStreetMap | Fond de carte | Politique d'usage OSM : pas de téléchargement massif, attribution obligatoire (affichée) | Gratuit |
-| Nominatim | Recherche + nom de rue | Max ~1 requête/seconde, pas d'autocomplétion lourde; debounce intégré | Gratuit |
+| Photon (Komoot) | Suggestions d'adresses pendant la frappe | Service public à usage raisonnable, debounce 400 ms, cache de session | Gratuit |
+| Nominatim | Recherche explicite structurée + nom de rue | Max ~1 requête/seconde, aucune autocomplétion; replis limités | Gratuit |
 | OSRM FOSSGIS | Itinéraires auto/vélo/piéton | Serveur communautaire, usage raisonnable, pas de garantie | Gratuit |
 | Overpass | Lieux autour | Requêtes limitées (rayon 3 km, 200 résultats max) | Gratuit |
 | Leaflet (cdnjs) | Bibliothèque carte | — | Gratuit |
@@ -62,7 +67,7 @@ politiques d'usage. Aucun compte, aucune clé, aucun paiement dans cette phase.
 
 - Aucune position, adresse ou identité codée dans l'application.
 - La position reste sur l'appareil, sauf les demandes nécessaires : recherche
-  (texte cherché), itinéraire (départ/arrivée), lieux (centre de la zone).
+  (texte cherché; position arrondie à ~1 km seulement si déjà activée, pour trier les résultats proches), itinéraire (départ/arrivée), lieux (centre de la zone).
   Aucune position envoyée « au cas où ».
 - Favoris, historique, arrêts, trace et signalements : stockage local du navigateur.
 - Le lien de partage contient les coordonnées dans l'adresse : ne l'envoie qu'aux

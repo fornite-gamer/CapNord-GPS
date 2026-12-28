@@ -2,7 +2,7 @@ window.CAPNORD_I18N = {
   fr: {
     appTagline: "Navigation, partage, livraison et sentiers",
     nav: "Navigation", share: "Partage", delivery: "Livraison", trails: "Sentiers",
-    searchPlaceholder: "Rechercher une adresse ou un lieu…", search: "Rechercher", searching: "Recherche…", noResults: "Aucun résultat", searchError: "Recherche impossible. Vérifie ta connexion.",
+    searchPlaceholder: "Rechercher une adresse ou un lieu…", search: "Rechercher", searching: "Recherche…", noResults: "Aucun résultat", searchError: "Recherche impossible. Vérifie ta connexion.", noResultsAdvice: "Aucun résultat. Essaie sans le numéro civique, ou ajoute la ville.", approxAddress: "Adresse approximative (rue trouvée, numéro non confirmé)",
     myPosition: "Ma position", locate: "Me localiser", locating: "Localisation…", positionDenied: "Position refusée. Autorise la localisation dans ton navigateur.", positionUnavailable: "Position indisponible pour le moment.", accuracy: "Précision", speed: "Vitesse", heading: "Cap",
     destination: "Destination", setDestination: "Choisir comme destination", route: "Itinéraire", calculate: "Calculer l’itinéraire", calculating: "Calcul de l’itinéraire…", routeError: "Itinéraire impossible entre ces points.", needPosition: "Active ta position ou touche la carte pour le départ.", needDestination: "Choisis d’abord une destination.",
     car: "Voiture", bike: "Vélo", foot: "À pied", distance: "Distance", duration: "Durée", arrival: "Arrivée", alternatives: "Autres itinéraires", steps: "Étapes", start: "Démarrer", stop: "Arrêter", navigating: "Navigation en cours", recalculating: "Recalcul de l’itinéraire…", offRoute: "Tu sembles hors de l’itinéraire.",
@@ -16,7 +16,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "Ma tournée", addStop: "Ajouter la destination comme arrêt", noStops: "Aucun arrêt. Cherche une adresse puis ajoute-la.", optimize: "Optimiser l’ordre", delivered: "Livré", markDelivered: "Marquer livré", routeTour: "Itinéraire de la tournée", stops: "arrêts", moveUp: "Monter", moveDown: "Descendre",
     trailsTitle: "Enregistrer une trace", recordStart: "Commencer l’enregistrement", recordStop: "Arrêter l’enregistrement", recording: "Enregistrement en cours", exportGpx: "Exporter en GPX", clearTrace: "Effacer la trace", tracePoints: "points", noTrace: "Aucune trace enregistrée.",
     install: "Installer l’application", installHint: "Sur Android : menu Chrome ⋮ → Installer l’application. Sur iPhone : Partager → Sur l’écran d’accueil.",
-    privacy: "Confidentialité", privacyText: "Ta position reste sur ton appareil, sauf quand tu cherches une adresse, calcules un itinéraire ou charges des lieux : ces demandes partent vers OpenStreetMap/Nominatim, OSRM et Overpass. Aucun compte, aucun suivi par CapNord.",
+    privacy: "Confidentialité", privacyText: "Ta position reste sur ton appareil, sauf quand tu cherches une adresse, calcules un itinéraire ou charges des lieux : ces demandes partent vers OpenStreetMap/Photon/Nominatim, OSRM et Overpass. Aucun compte, aucun suivi par CapNord.",
     offline: "Hors ligne : l’application s’ouvre, mais la carte, la recherche et les itinéraires demandent Internet.",
     close: "Fermer", cancel: "Annuler", ok: "OK", km: "km", min: "min", h: "h", meters: "m", kmh: "km/h",
     welcome: "Où veux-tu aller ?", fromMap: "Point sur la carte", selectedPlace: "Lieu choisi", routeReady: "Itinéraire prêt", alternative: "Option {n}", fastest: "Le plus rapide"
@@ -24,7 +24,7 @@ window.CAPNORD_I18N = {
   en: {
     appTagline: "Navigation, sharing, delivery and trails",
     nav: "Navigation", share: "Share", delivery: "Delivery", trails: "Trails",
-    searchPlaceholder: "Search for an address or place…", search: "Search", searching: "Searching…", noResults: "No results", searchError: "Search failed. Check your connection.",
+    searchPlaceholder: "Search for an address or place…", search: "Search", searching: "Searching…", noResults: "No results", searchError: "Search failed. Check your connection.", noResultsAdvice: "No results. Try without the house number, or add the city.", approxAddress: "Approximate address (street found, number not confirmed)",
     myPosition: "My location", locate: "Locate me", locating: "Locating…", positionDenied: "Location denied. Allow location in your browser.", positionUnavailable: "Location unavailable right now.", accuracy: "Accuracy", speed: "Speed", heading: "Heading",
     destination: "Destination", setDestination: "Set as destination", route: "Route", calculate: "Calculate route", calculating: "Calculating route…", routeError: "No route between these points.", needPosition: "Turn on your location or tap the map for the start.", needDestination: "Choose a destination first.",
     car: "Car", bike: "Bike", foot: "On foot", distance: "Distance", duration: "Duration", arrival: "Arrival", alternatives: "Other routes", steps: "Steps", start: "Start", stop: "Stop", navigating: "Navigating", recalculating: "Recalculating route…", offRoute: "You seem to be off route.",
@@ -38,7 +38,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "My round", addStop: "Add destination as a stop", noStops: "No stops. Search for an address, then add it.", optimize: "Optimize order", delivered: "Delivered", markDelivered: "Mark delivered", routeTour: "Round route", stops: "stops", moveUp: "Move up", moveDown: "Move down",
     trailsTitle: "Record a track", recordStart: "Start recording", recordStop: "Stop recording", recording: "Recording", exportGpx: "Export GPX", clearTrace: "Clear track", tracePoints: "points", noTrace: "No track recorded.",
     install: "Install the app", installHint: "On Android: Chrome menu ⋮ → Install app. On iPhone: Share → Add to Home Screen.",
-    privacy: "Privacy", privacyText: "Your location stays on your device, except when you search for an address, calculate a route or load places: those requests go to OpenStreetMap/Nominatim, OSRM and Overpass. No account, no tracking by CapNord.",
+    privacy: "Privacy", privacyText: "Your location stays on your device, except when you search for an address, calculate a route or load places: those requests go to OpenStreetMap/Photon/Nominatim, OSRM and Overpass. No account, no tracking by CapNord.",
     offline: "Offline: the app opens, but the map, search and routes need Internet.",
     close: "Close", cancel: "Cancel", ok: "OK", km: "km", min: "min", h: "h", meters: "m", kmh: "km/h",
     welcome: "Where do you want to go?", fromMap: "Point on the map", selectedPlace: "Selected place", routeReady: "Route ready", alternative: "Option {n}", fastest: "Fastest"
@@ -46,7 +46,7 @@ window.CAPNORD_I18N = {
   es: {
     appTagline: "Navegación, compartir, entregas y senderos",
     nav: "Navegación", share: "Compartir", delivery: "Entregas", trails: "Senderos",
-    searchPlaceholder: "Buscar una dirección o un lugar…", search: "Buscar", searching: "Buscando…", noResults: "Sin resultados", searchError: "Búsqueda imposible. Revisa tu conexión.",
+    searchPlaceholder: "Buscar una dirección o un lugar…", search: "Buscar", searching: "Buscando…", noResults: "Sin resultados", searchError: "Búsqueda imposible. Revisa tu conexión.", noResultsAdvice: "Sin resultados. Prueba sin el número o añade la ciudad.", approxAddress: "Dirección aproximada (calle encontrada, número no confirmado)",
     myPosition: "Mi posición", locate: "Localizarme", locating: "Localizando…", positionDenied: "Posición denegada. Permite la ubicación en tu navegador.", positionUnavailable: "Posición no disponible por ahora.", accuracy: "Precisión", speed: "Velocidad", heading: "Rumbo",
     destination: "Destino", setDestination: "Elegir como destino", route: "Ruta", calculate: "Calcular la ruta", calculating: "Calculando la ruta…", routeError: "Ruta imposible entre estos puntos.", needPosition: "Activa tu posición o toca el mapa para la salida.", needDestination: "Elige primero un destino.",
     car: "Coche", bike: "Bici", foot: "A pie", distance: "Distancia", duration: "Duración", arrival: "Llegada", alternatives: "Otras rutas", steps: "Pasos", start: "Iniciar", stop: "Detener", navigating: "Navegando", recalculating: "Recalculando la ruta…", offRoute: "Parece que estás fuera de la ruta.",
@@ -60,7 +60,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "Mi ruta de reparto", addStop: "Añadir el destino como parada", noStops: "Sin paradas. Busca una dirección y añádela.", optimize: "Optimizar orden", delivered: "Entregado", markDelivered: "Marcar entregado", routeTour: "Ruta del reparto", stops: "paradas", moveUp: "Subir", moveDown: "Bajar",
     trailsTitle: "Grabar una ruta", recordStart: "Empezar a grabar", recordStop: "Detener la grabación", recording: "Grabando", exportGpx: "Exportar GPX", clearTrace: "Borrar la ruta", tracePoints: "puntos", noTrace: "Ninguna ruta grabada.",
     install: "Instalar la aplicación", installHint: "En Android: menú Chrome ⋮ → Instalar aplicación. En iPhone: Compartir → Añadir a pantalla de inicio.",
-    privacy: "Privacidad", privacyText: "Tu posición se queda en tu dispositivo, salvo cuando buscas una dirección, calculas una ruta o cargas lugares: esas peticiones van a OpenStreetMap/Nominatim, OSRM y Overpass. Sin cuenta, sin seguimiento por CapNord.",
+    privacy: "Privacidad", privacyText: "Tu posición se queda en tu dispositivo, salvo cuando buscas una dirección, calculas una ruta o cargas lugares: esas peticiones van a OpenStreetMap/Photon/Nominatim, OSRM y Overpass. Sin cuenta, sin seguimiento por CapNord.",
     offline: "Sin conexión: la aplicación se abre, pero el mapa, la búsqueda y las rutas necesitan Internet.",
     close: "Cerrar", cancel: "Cancelar", ok: "OK", km: "km", min: "min", h: "h", meters: "m", kmh: "km/h",
     welcome: "¿Adónde quieres ir?", fromMap: "Punto en el mapa", selectedPlace: "Lugar elegido", routeReady: "Ruta lista", alternative: "Opción {n}", fastest: "La más rápida"
@@ -68,7 +68,7 @@ window.CAPNORD_I18N = {
   pt: {
     appTagline: "Navegação, partilha, entregas e trilhos",
     nav: "Navegação", share: "Partilha", delivery: "Entregas", trails: "Trilhos",
-    searchPlaceholder: "Pesquisar um endereço ou lugar…", search: "Pesquisar", searching: "A pesquisar…", noResults: "Sem resultados", searchError: "Pesquisa impossível. Verifica a ligação.",
+    searchPlaceholder: "Pesquisar um endereço ou lugar…", search: "Pesquisar", searching: "A pesquisar…", noResults: "Sem resultados", searchError: "Pesquisa impossível. Verifica a ligação.", noResultsAdvice: "Sem resultados. Tenta sem o número ou adiciona a cidade.", approxAddress: "Endereço aproximado (rua encontrada, número não confirmado)",
     myPosition: "A minha posição", locate: "Localizar-me", locating: "A localizar…", positionDenied: "Posição recusada. Permite a localização no navegador.", positionUnavailable: "Posição indisponível de momento.", accuracy: "Precisão", speed: "Velocidade", heading: "Rumo",
     destination: "Destino", setDestination: "Escolher como destino", route: "Itinerário", calculate: "Calcular itinerário", calculating: "A calcular itinerário…", routeError: "Itinerário impossível entre estes pontos.", needPosition: "Ativa a tua posição ou toca no mapa para a partida.", needDestination: "Escolhe primeiro um destino.",
     car: "Carro", bike: "Bicicleta", foot: "A pé", distance: "Distância", duration: "Duração", arrival: "Chegada", alternatives: "Outros itinerários", steps: "Etapas", start: "Iniciar", stop: "Parar", navigating: "Navegação em curso", recalculating: "A recalcular itinerário…", offRoute: "Parece que estás fora do itinerário.",
@@ -82,7 +82,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "A minha ronda", addStop: "Adicionar destino como paragem", noStops: "Sem paragens. Pesquisa um endereço e adiciona-o.", optimize: "Otimizar ordem", delivered: "Entregue", markDelivered: "Marcar entregue", routeTour: "Itinerário da ronda", stops: "paragens", moveUp: "Subir", moveDown: "Descer",
     trailsTitle: "Gravar um trilho", recordStart: "Começar a gravar", recordStop: "Parar gravação", recording: "A gravar", exportGpx: "Exportar GPX", clearTrace: "Apagar trilho", tracePoints: "pontos", noTrace: "Nenhum trilho gravado.",
     install: "Instalar a aplicação", installHint: "No Android: menu Chrome ⋮ → Instalar aplicação. No iPhone: Partilhar → Adicionar ao ecrã principal.",
-    privacy: "Privacidade", privacyText: "A tua posição fica no teu aparelho, exceto quando pesquisas um endereço, calculas um itinerário ou carregas lugares: esses pedidos vão para OpenStreetMap/Nominatim, OSRM e Overpass. Sem conta, sem seguimento pela CapNord.",
+    privacy: "Privacidade", privacyText: "A tua posição fica no teu aparelho, exceto quando pesquisas um endereço, calculas um itinerário ou carregas lugares: esses pedidos vão para OpenStreetMap/Photon/Nominatim, OSRM e Overpass. Sem conta, sem seguimento pela CapNord.",
     offline: "Offline: a aplicação abre, mas o mapa, a pesquisa e os itinerários precisam de Internet.",
     close: "Fechar", cancel: "Cancelar", ok: "OK", km: "km", min: "min", h: "h", meters: "m", kmh: "km/h",
     welcome: "Para onde queres ir?", fromMap: "Ponto no mapa", selectedPlace: "Lugar escolhido", routeReady: "Itinerário pronto", alternative: "Opção {n}", fastest: "O mais rápido"
@@ -90,7 +90,7 @@ window.CAPNORD_I18N = {
   de: {
     appTagline: "Navigation, Teilen, Lieferung und Wege",
     nav: "Navigation", share: "Teilen", delivery: "Lieferung", trails: "Wege",
-    searchPlaceholder: "Adresse oder Ort suchen…", search: "Suchen", searching: "Suche…", noResults: "Keine Ergebnisse", searchError: "Suche nicht möglich. Prüfe deine Verbindung.",
+    searchPlaceholder: "Adresse oder Ort suchen…", search: "Suchen", searching: "Suche…", noResults: "Keine Ergebnisse", searchError: "Suche nicht möglich. Prüfe deine Verbindung.", noResultsAdvice: "Keine Ergebnisse. Versuche es ohne Hausnummer oder füge die Stadt hinzu.", approxAddress: "Ungefähre Adresse (Straße gefunden, Nummer nicht bestätigt)",
     myPosition: "Mein Standort", locate: "Mich orten", locating: "Ortung…", positionDenied: "Standort abgelehnt. Erlaube die Ortung im Browser.", positionUnavailable: "Standort gerade nicht verfügbar.", accuracy: "Genauigkeit", speed: "Tempo", heading: "Kurs",
     destination: "Ziel", setDestination: "Als Ziel wählen", route: "Route", calculate: "Route berechnen", calculating: "Route wird berechnet…", routeError: "Keine Route zwischen diesen Punkten.", needPosition: "Aktiviere deinen Standort oder tippe für den Start auf die Karte.", needDestination: "Wähle zuerst ein Ziel.",
     car: "Auto", bike: "Fahrrad", foot: "Zu Fuß", distance: "Entfernung", duration: "Dauer", arrival: "Ankunft", alternatives: "Andere Routen", steps: "Schritte", start: "Starten", stop: "Stoppen", navigating: "Navigation läuft", recalculating: "Route wird neu berechnet…", offRoute: "Du scheinst von der Route abgewichen zu sein.",
@@ -104,7 +104,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "Meine Tour", addStop: "Ziel als Stopp hinzufügen", noStops: "Keine Stopps. Suche eine Adresse und füge sie hinzu.", optimize: "Reihenfolge optimieren", delivered: "Geliefert", markDelivered: "Als geliefert markieren", routeTour: "Tourroute", stops: "Stopps", moveUp: "Nach oben", moveDown: "Nach unten",
     trailsTitle: "Track aufzeichnen", recordStart: "Aufzeichnung starten", recordStop: "Aufzeichnung stoppen", recording: "Aufzeichnung läuft", exportGpx: "GPX exportieren", clearTrace: "Track löschen", tracePoints: "Punkte", noTrace: "Kein Track aufgezeichnet.",
     install: "App installieren", installHint: "Android: Chrome-Menü ⋮ → App installieren. iPhone: Teilen → Zum Home-Bildschirm.",
-    privacy: "Datenschutz", privacyText: "Dein Standort bleibt auf deinem Gerät, außer wenn du eine Adresse suchst, eine Route berechnest oder Orte lädst: Diese Anfragen gehen an OpenStreetMap/Nominatim, OSRM und Overpass. Kein Konto, keine Verfolgung durch CapNord.",
+    privacy: "Datenschutz", privacyText: "Dein Standort bleibt auf deinem Gerät, außer wenn du eine Adresse suchst, eine Route berechnest oder Orte lädst: Diese Anfragen gehen an OpenStreetMap/Photon/Nominatim, OSRM und Overpass. Kein Konto, keine Verfolgung durch CapNord.",
     offline: "Offline: Die App öffnet sich, aber Karte, Suche und Routen brauchen Internet.",
     close: "Schließen", cancel: "Abbrechen", ok: "OK", km: "km", min: "min", h: "h", meters: "m", kmh: "km/h",
     welcome: "Wohin möchtest du?", fromMap: "Punkt auf der Karte", selectedPlace: "Gewählter Ort", routeReady: "Route bereit", alternative: "Option {n}", fastest: "Schnellste"
@@ -112,7 +112,7 @@ window.CAPNORD_I18N = {
   it: {
     appTagline: "Navigazione, condivisione, consegne e sentieri",
     nav: "Navigazione", share: "Condivisione", delivery: "Consegne", trails: "Sentieri",
-    searchPlaceholder: "Cerca un indirizzo o un luogo…", search: "Cerca", searching: "Ricerca…", noResults: "Nessun risultato", searchError: "Ricerca impossibile. Controlla la connessione.",
+    searchPlaceholder: "Cerca un indirizzo o un luogo…", search: "Cerca", searching: "Ricerca…", noResults: "Nessun risultato", searchError: "Ricerca impossibile. Controlla la connessione.", noResultsAdvice: "Nessun risultato. Prova senza il numero civico o aggiungi la città.", approxAddress: "Indirizzo approssimativo (via trovata, numero non confermato)",
     myPosition: "La mia posizione", locate: "Localizzami", locating: "Localizzazione…", positionDenied: "Posizione negata. Consenti la localizzazione nel browser.", positionUnavailable: "Posizione non disponibile al momento.", accuracy: "Precisione", speed: "Velocità", heading: "Direzione",
     destination: "Destinazione", setDestination: "Scegli come destinazione", route: "Percorso", calculate: "Calcola percorso", calculating: "Calcolo del percorso…", routeError: "Percorso impossibile tra questi punti.", needPosition: "Attiva la posizione o tocca la mappa per la partenza.", needDestination: "Scegli prima una destinazione.",
     car: "Auto", bike: "Bici", foot: "A piedi", distance: "Distanza", duration: "Durata", arrival: "Arrivo", alternatives: "Altri percorsi", steps: "Passaggi", start: "Avvia", stop: "Ferma", navigating: "Navigazione in corso", recalculating: "Ricalcolo del percorso…", offRoute: "Sembri fuori percorso.",
@@ -126,7 +126,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "Il mio giro", addStop: "Aggiungi destinazione come tappa", noStops: "Nessuna tappa. Cerca un indirizzo e aggiungilo.", optimize: "Ottimizza ordine", delivered: "Consegnato", markDelivered: "Segna consegnato", routeTour: "Percorso del giro", stops: "tappe", moveUp: "Su", moveDown: "Giù",
     trailsTitle: "Registra una traccia", recordStart: "Inizia registrazione", recordStop: "Ferma registrazione", recording: "Registrazione in corso", exportGpx: "Esporta GPX", clearTrace: "Cancella traccia", tracePoints: "punti", noTrace: "Nessuna traccia registrata.",
     install: "Installa l’app", installHint: "Android: menu Chrome ⋮ → Installa app. iPhone: Condividi → Aggiungi alla schermata Home.",
-    privacy: "Privacy", privacyText: "La tua posizione resta sul dispositivo, tranne quando cerchi un indirizzo, calcoli un percorso o carichi luoghi: queste richieste vanno a OpenStreetMap/Nominatim, OSRM e Overpass. Nessun account, nessun tracciamento da CapNord.",
+    privacy: "Privacy", privacyText: "La tua posizione resta sul dispositivo, tranne quando cerchi un indirizzo, calcoli un percorso o carichi luoghi: queste richieste vanno a OpenStreetMap/Photon/Nominatim, OSRM e Overpass. Nessun account, nessun tracciamento da CapNord.",
     offline: "Offline: l’app si apre, ma mappa, ricerca e percorsi richiedono Internet.",
     close: "Chiudi", cancel: "Annulla", ok: "OK", km: "km", min: "min", h: "h", meters: "m", kmh: "km/h",
     welcome: "Dove vuoi andare?", fromMap: "Punto sulla mappa", selectedPlace: "Luogo scelto", routeReady: "Percorso pronto", alternative: "Opzione {n}", fastest: "Il più veloce"
@@ -134,7 +134,7 @@ window.CAPNORD_I18N = {
   nl: {
     appTagline: "Navigatie, delen, bezorgen en paden",
     nav: "Navigatie", share: "Delen", delivery: "Bezorging", trails: "Paden",
-    searchPlaceholder: "Zoek een adres of plaats…", search: "Zoeken", searching: "Zoeken…", noResults: "Geen resultaten", searchError: "Zoeken mislukt. Controleer je verbinding.",
+    searchPlaceholder: "Zoek een adres of plaats…", search: "Zoeken", searching: "Zoeken…", noResults: "Geen resultaten", searchError: "Zoeken mislukt. Controleer je verbinding.", noResultsAdvice: "Geen resultaten. Probeer zonder huisnummer of voeg de plaats toe.", approxAddress: "Benaderend adres (straat gevonden, nummer niet bevestigd)",
     myPosition: "Mijn positie", locate: "Lokaliseer mij", locating: "Lokaliseren…", positionDenied: "Positie geweigerd. Sta locatie toe in je browser.", positionUnavailable: "Positie nu niet beschikbaar.", accuracy: "Nauwkeurigheid", speed: "Snelheid", heading: "Koers",
     destination: "Bestemming", setDestination: "Kies als bestemming", route: "Route", calculate: "Route berekenen", calculating: "Route berekenen…", routeError: "Geen route tussen deze punten.", needPosition: "Zet je positie aan of tik op de kaart voor de start.", needDestination: "Kies eerst een bestemming.",
     car: "Auto", bike: "Fiets", foot: "Te voet", distance: "Afstand", duration: "Duur", arrival: "Aankomst", alternatives: "Andere routes", steps: "Stappen", start: "Starten", stop: "Stoppen", navigating: "Navigatie bezig", recalculating: "Route opnieuw berekenen…", offRoute: "Je lijkt van de route af te zijn.",
@@ -148,7 +148,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "Mijn ronde", addStop: "Bestemming als stop toevoegen", noStops: "Geen stops. Zoek een adres en voeg het toe.", optimize: "Volgorde optimaliseren", delivered: "Bezorgd", markDelivered: "Markeer bezorgd", routeTour: "Route van de ronde", stops: "stops", moveUp: "Omhoog", moveDown: "Omlaag",
     trailsTitle: "Track opnemen", recordStart: "Opname starten", recordStop: "Opname stoppen", recording: "Opname bezig", exportGpx: "GPX exporteren", clearTrace: "Track wissen", tracePoints: "punten", noTrace: "Geen track opgenomen.",
     install: "App installeren", installHint: "Android: Chrome-menu ⋮ → App installeren. iPhone: Delen → Zet op beginscherm.",
-    privacy: "Privacy", privacyText: "Je positie blijft op je apparaat, behalve wanneer je een adres zoekt, een route berekent of plaatsen laadt: die verzoeken gaan naar OpenStreetMap/Nominatim, OSRM en Overpass. Geen account, geen volgen door CapNord.",
+    privacy: "Privacy", privacyText: "Je positie blijft op je apparaat, behalve wanneer je een adres zoekt, een route berekent of plaatsen laadt: die verzoeken gaan naar OpenStreetMap/Photon/Nominatim, OSRM en Overpass. Geen account, geen volgen door CapNord.",
     offline: "Offline: de app opent, maar kaart, zoeken en routes hebben internet nodig.",
     close: "Sluiten", cancel: "Annuleren", ok: "OK", km: "km", min: "min", h: "h", meters: "m", kmh: "km/u",
     welcome: "Waar wil je heen?", fromMap: "Punt op de kaart", selectedPlace: "Gekozen plaats", routeReady: "Route klaar", alternative: "Optie {n}", fastest: "Snelste"
@@ -156,7 +156,7 @@ window.CAPNORD_I18N = {
   zh: {
     appTagline: "导航、分享、配送与小径",
     nav: "导航", share: "分享", delivery: "配送", trails: "小径",
-    searchPlaceholder: "搜索地址或地点…", search: "搜索", searching: "搜索中…", noResults: "无结果", searchError: "搜索失败，请检查网络连接。",
+    searchPlaceholder: "搜索地址或地点…", search: "搜索", searching: "搜索中…", noResults: "无结果", searchError: "搜索失败，请检查网络连接。", noResultsAdvice: "无结果。请尝试去掉门牌号，或加上城市。", approxAddress: "近似地址（已找到街道，门牌号未确认）",
     myPosition: "我的位置", locate: "定位我", locating: "定位中…", positionDenied: "位置被拒绝。请在浏览器中允许定位。", positionUnavailable: "目前无法获取位置。", accuracy: "精度", speed: "速度", heading: "方向",
     destination: "目的地", setDestination: "设为目的地", route: "路线", calculate: "计算路线", calculating: "正在计算路线…", routeError: "这两点之间无法规划路线。", needPosition: "请开启定位，或点按地图选择起点。", needDestination: "请先选择目的地。",
     car: "驾车", bike: "骑行", foot: "步行", distance: "距离", duration: "时长", arrival: "到达", alternatives: "其他路线", steps: "步骤", start: "开始", stop: "停止", navigating: "导航中", recalculating: "正在重新计算路线…", offRoute: "你似乎偏离了路线。",
@@ -170,7 +170,7 @@ window.CAPNORD_I18N = {
     deliveryTitle: "我的配送行程", addStop: "将目的地添加为停靠点", noStops: "暂无停靠点。搜索地址后添加。", optimize: "优化顺序", delivered: "已送达", markDelivered: "标记已送达", routeTour: "行程路线", stops: "个停靠点", moveUp: "上移", moveDown: "下移",
     trailsTitle: "记录轨迹", recordStart: "开始记录", recordStop: "停止记录", recording: "记录中", exportGpx: "导出 GPX", clearTrace: "清除轨迹", tracePoints: "个点", noTrace: "未记录轨迹。",
     install: "安装应用", installHint: "Android：Chrome 菜单 ⋮ → 安装应用。iPhone：分享 → 添加到主屏幕。",
-    privacy: "隐私", privacyText: "你的位置保留在设备上，除非你搜索地址、计算路线或加载地点：这些请求会发送到 OpenStreetMap/Nominatim、OSRM 和 Overpass。无需账户，CapNord 不跟踪你。",
+    privacy: "隐私", privacyText: "你的位置保留在设备上，除非你搜索地址、计算路线或加载地点：这些请求会发送到 OpenStreetMap/Photon/Nominatim、OSRM 和 Overpass。无需账户，CapNord 不跟踪你。",
     offline: "离线：应用可打开，但地图、搜索和路线需要互联网。",
     close: "关闭", cancel: "取消", ok: "确定", km: "公里", min: "分钟", h: "小时", meters: "米", kmh: "公里/小时",
     welcome: "你想去哪里？", fromMap: "地图上的点", selectedPlace: "所选地点", routeReady: "路线已就绪", alternative: "选项 {n}", fastest: "最快"
