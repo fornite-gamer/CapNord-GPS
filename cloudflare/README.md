@@ -70,7 +70,7 @@ window.CAPNORD_CONFIG = {
 };
 ```
 
-Fait le 2026-12-27 : Version 7 publiée avec cette adresse. Rouvrir
+Fait le 2026-12-27 : Version 7 publiée avec cette adresse; Version 8 ajoute le retrait immédiat par le créateur. Rouvrir
 CapNord GPS et vérifier **Partage communautaire actif** dans Alertes. Tester ensuite avec
 deux appareils/navigateurs : création, actualisation, encore là/plus là,
 abus, expiration.

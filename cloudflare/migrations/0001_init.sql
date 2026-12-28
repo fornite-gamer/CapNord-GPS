@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS community_reports (
      expires_at INTEGER NOT NULL
    );
 
+CREATE TABLE IF NOT EXISTS community_report_owners (
+     report_id TEXT PRIMARY KEY REFERENCES community_reports(id) ON DELETE CASCADE,
+     owner_token_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+
 CREATE TABLE IF NOT EXISTS community_report_votes (
      report_id TEXT NOT NULL REFERENCES community_reports(id) ON DELETE CASCADE,
      actor_hash TEXT NOT NULL,

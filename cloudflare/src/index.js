@@ -14,7 +14,7 @@ export const REPORT_TYPES = {
   stopped: 60,
   weather: 180
 };
-const RATE_LIMITS = { create: 6, vote: 60, abuse: 20 };
+const RATE_LIMITS = { create: 6, vote: 60, abuse: 20, delete: 60 };
 const DEFAULT_ORIGIN = "https://fornite-gamer.github.io";
 const MAX_BODY_BYTES = 2048;
 const schemaPromises = new WeakMap();
@@ -36,6 +36,11 @@ const SCHEMA = [
      updated_at INTEGER NOT NULL,
      expires_at INTEGER NOT NULL
    )`,
+  `CREATE TABLE IF NOT EXISTS community_report_owners (
+     report_id TEXT PRIMARY KEY REFERENCES community_reports(id) ON DELETE CASCADE,
+     owner_token_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
   `CREATE TABLE IF NOT EXISTS community_report_votes (
      report_id TEXT NOT NULL REFERENCES community_reports(id) ON DELETE CASCADE,
      actor_hash TEXT NOT NULL,
@@ -53,7 +58,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS community_report_rate_events (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      actor_hash TEXT NOT NULL,
-     action TEXT NOT NULL CHECK (action IN ('create','vote','abuse')),
+     action TEXT NOT NULL CHECK (action IN ('create','vote','abuse','delete')),
      created_at INTEGER NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS capnord_moderation_log (
@@ -152,7 +157,7 @@ async function sha256(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
-async function actorHash(request, env, deviceToken) {
+async function actorSalt(env) {
   let row = await env.DB.prepare("SELECT value FROM capnord_meta WHERE key = 'actor_salt'").first();
   if (!row) {
     const bytes = new Uint8Array(32);
@@ -162,8 +167,29 @@ async function actorHash(request, env, deviceToken) {
       .bind(salt).run();
     row = await env.DB.prepare("SELECT value FROM capnord_meta WHERE key = 'actor_salt'").first();
   }
+  return row.value;
+}
+async function actorHash(request, env, deviceToken) {
   const ip = request.headers.get("CF-Connecting-IP") || "";
-  return sha256(row.value + ":" + deviceToken + ":" + ip);
+  return sha256(await actorSalt(env) + ":" + deviceToken + ":" + ip);
+}
+async function ownerTokenHash(env, ownerToken) {
+  return sha256(await actorSalt(env) + ":owner:" + ownerToken);
+}
+function goneThreshold(stillCount) { return Math.max(2, Number(stillCount || 0) + 1); }
+async function isReportOwner(env, report, actor, ownerToken) {
+  if (report.creator_hash === actor) return true;
+  if (!validDeviceToken(ownerToken)) return false;
+  const row = await env.DB.prepare(
+    "SELECT owner_token_hash FROM community_report_owners WHERE report_id = ?"
+  ).bind(report.id).first();
+  return Boolean(row && row.owner_token_hash === await ownerTokenHash(env, ownerToken));
+}
+async function removeReport(env, report, now, note) {
+  await env.DB.batch([
+    env.DB.prepare("UPDATE community_reports SET status = 'removed', expires_at = ?, updated_at = ? WHERE id = ?").bind(now, now, report.id),
+    env.DB.prepare("INSERT INTO capnord_moderation_log (report_id, action, note, created_at) VALUES (?, 'removed', ?, ?)").bind(report.id, note, now)
+  ]);
 }
 async function checkRate(env, actor, action, now) {
   const inserted = await env.DB.prepare(
@@ -193,6 +219,11 @@ function publicReport(row, actorVote, distance) {
     gone_count: Number(row.gone_count || 0),
     abuse_count: Number(row.abuse_count || 0),
     my_vote: actorVote || row.my_vote || null,
+    mine: Boolean(row.mine),
+    gone_needed: goneThreshold(row.still_count),
+    gone_remaining: row.status === "active" ?
+      Math.max(0, goneThreshold(row.still_count) - Number(row.gone_count || 0)) : 0,
+    removed: row.status !== "active",
     merged: Boolean(row.merged)
   };
   if (distance != null) out.distance_m = Math.round(distance);
@@ -204,9 +235,10 @@ async function reportWithCounts(env, id, actor) {
       (SELECT COUNT(*) FROM community_report_votes v WHERE v.report_id = r.id AND v.vote = 'still') AS still_count,
       (SELECT COUNT(*) FROM community_report_votes v WHERE v.report_id = r.id AND v.vote = 'gone') AS gone_count,
       (SELECT COUNT(*) FROM community_report_abuse a WHERE a.report_id = r.id) AS abuse_count,
-      (SELECT v.vote FROM community_report_votes v WHERE v.report_id = r.id AND v.actor_hash = ?) AS my_vote
+      (SELECT v.vote FROM community_report_votes v WHERE v.report_id = r.id AND v.actor_hash = ?) AS my_vote,
+      (r.creator_hash = ?) AS mine
     FROM community_reports r WHERE r.id = ?
-  `).bind(actor, id).first();
+  `).bind(actor, actor, id).first();
 }
 function extendedExpiry(row, now) {
   const duration = REPORT_TYPES[row.report_type] * 60000;
@@ -228,13 +260,14 @@ async function listReports(request, env, url) {
       (SELECT COUNT(*) FROM community_report_votes v WHERE v.report_id = r.id AND v.vote = 'still') AS still_count,
       (SELECT COUNT(*) FROM community_report_votes v WHERE v.report_id = r.id AND v.vote = 'gone') AS gone_count,
       (SELECT COUNT(*) FROM community_report_abuse a WHERE a.report_id = r.id) AS abuse_count,
-      (SELECT v.vote FROM community_report_votes v WHERE v.report_id = r.id AND v.actor_hash = ?) AS my_vote
+      (SELECT v.vote FROM community_report_votes v WHERE v.report_id = r.id AND v.actor_hash = ?) AS my_vote,
+      (r.creator_hash = ?) AS mine
     FROM community_reports r
     WHERE r.status = 'active' AND r.expires_at > ?
       AND r.lat BETWEEN ? AND ? AND r.lon BETWEEN ? AND ?
     ORDER BY r.created_at DESC
     LIMIT 500
-  `).bind(actor, Date.now(), box.minLat, box.maxLat, box.minLon, box.maxLon).all();
+  `).bind(actor, actor, Date.now(), box.minLat, box.maxLat, box.minLon, box.maxLon).all();
   const reports = (result.results || [])
     .map((row) => ({ row, distance: distanceM(lat, lon, row.lat, row.lon) }))
     .filter((x) => x.distance <= radius)
@@ -255,6 +288,7 @@ async function createReport(request, env) {
   if (!validCoords(lat, lon)) return fail(request, env, 400, "invalid_coordinates");
   if (description === null) return fail(request, env, 400, "invalid_description");
   if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  if (body.ownerToken != null && !validDeviceToken(body.ownerToken)) return fail(request, env, 400, "invalid_owner_token");
 
   const now = Date.now();
   const actor = await actorHash(request, env, body.deviceToken);
@@ -286,6 +320,12 @@ async function createReport(request, env) {
     }
     await env.DB.prepare("UPDATE community_reports SET expires_at = ?, updated_at = ? WHERE id = ?")
       .bind(extendedExpiry(existing.row, now), now, id).run();
+    if (existing.row.creator_hash === actor && validDeviceToken(body.ownerToken)) {
+      await env.DB.prepare(`
+        INSERT INTO community_report_owners (report_id, owner_token_hash, created_at) VALUES (?, ?, ?)
+        ON CONFLICT(report_id) DO UPDATE SET owner_token_hash = excluded.owner_token_hash
+      `).bind(id, await ownerTokenHash(env, body.ownerToken), now).run();
+    }
   } else {
     id = crypto.randomUUID();
     await env.DB.prepare(`
@@ -294,6 +334,11 @@ async function createReport(request, env) {
       VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
     `).bind(id, type, roundedLat, roundedLon, description, actor, now, now,
       now + REPORT_TYPES[type] * 60000).run();
+    if (validDeviceToken(body.ownerToken)) {
+      await env.DB.prepare(
+        "INSERT INTO community_report_owners (report_id, owner_token_hash, created_at) VALUES (?, ?, ?)"
+      ).bind(id, await ownerTokenHash(env, body.ownerToken), now).run();
+    }
   }
   const row = await reportWithCounts(env, id, actor);
   row.merged = merged;
@@ -306,12 +351,19 @@ async function voteReport(request, env, id) {
   catch (e) { return fail(request, env, e.message === "body_too_large" ? 413 : 400, e.message); }
   if (!["still", "gone"].includes(body.vote)) return fail(request, env, 400, "invalid_vote");
   if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  if (body.ownerToken != null && !validDeviceToken(body.ownerToken)) return fail(request, env, 400, "invalid_owner_token");
   const now = Date.now();
   const actor = await actorHash(request, env, body.deviceToken);
   if (!await checkRate(env, actor, "vote", now)) return fail(request, env, 429, "rate_limit_exceeded");
   const report = await env.DB.prepare("SELECT * FROM community_reports WHERE id = ?").bind(id).first();
   if (!report || report.status !== "active" || report.expires_at <= now) {
     return fail(request, env, 404, "report_not_active");
+  }
+  if (body.vote === "gone" && await isReportOwner(env, report, actor, body.ownerToken)) {
+    await removeReport(env, report, now, "retire par le createur");
+    const removed = await reportWithCounts(env, id, actor);
+    removed.mine = true;
+    return json(request, env, 200, { report: publicReport(removed, body.vote) });
   }
   await env.DB.prepare(`
     INSERT INTO community_report_votes (report_id, actor_hash, vote, created_at, updated_at)
@@ -322,12 +374,33 @@ async function voteReport(request, env, id) {
   if (body.vote === "still") {
     await env.DB.prepare("UPDATE community_reports SET expires_at = ?, updated_at = ? WHERE id = ?")
       .bind(extendedExpiry(report, now), now, id).run();
-  } else if (Number(row.gone_count) >= 3 && Number(row.gone_count) > Number(row.still_count) + 1) {
-    await env.DB.prepare("UPDATE community_reports SET status = 'gone', expires_at = ?, updated_at = ? WHERE id = ?")
-      .bind(now, now, id).run();
+  } else if (Number(row.gone_count) >= goneThreshold(row.still_count)) {
+    await removeReport(env, report, now, "retire par votes plus la");
   }
   row = await reportWithCounts(env, id, actor);
   return json(request, env, 200, { report: publicReport(row, body.vote) });
+}
+
+async function deleteReport(request, env, id) {
+  let body;
+  try { body = await readJson(request); }
+  catch (e) { return fail(request, env, e.message === "body_too_large" ? 413 : 400, e.message); }
+  if (!validDeviceToken(body.deviceToken)) return fail(request, env, 400, "invalid_device_token");
+  if (body.ownerToken != null && !validDeviceToken(body.ownerToken)) return fail(request, env, 400, "invalid_owner_token");
+  const now = Date.now();
+  const actor = await actorHash(request, env, body.deviceToken);
+  if (!await checkRate(env, actor, "vote", now)) return fail(request, env, 429, "rate_limit_exceeded");
+  const report = await env.DB.prepare("SELECT * FROM community_reports WHERE id = ?").bind(id).first();
+  if (!report || report.status !== "active" || report.expires_at <= now) {
+    return fail(request, env, 404, "report_not_active");
+  }
+  if (!await isReportOwner(env, report, actor, body.ownerToken)) {
+    return fail(request, env, 403, "not_report_owner");
+  }
+  await removeReport(env, report, now, "retire par le createur");
+  const row = await reportWithCounts(env, id, actor);
+  row.mine = true;
+  return json(request, env, 200, { report: publicReport(row) });
 }
 
 async function abuseReport(request, env, id) {
@@ -380,12 +453,14 @@ export default {
     try {
       await ensureSchema(env.DB);
       if (request.method === "GET" && url.pathname === "/health") {
-        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 1 });
+        return json(request, env, 200, { ok: true, service: "capnord-gps-alertes", version: 2 });
       }
       if (request.method === "GET" && url.pathname === "/v1/reports") return listReports(request, env, url);
       if (request.method === "POST" && url.pathname === "/v1/reports") return createReport(request, env);
       const vote = url.pathname.match(/^\/v1\/reports\/([A-Za-z0-9-]{8,64})\/vote$/);
       if (request.method === "POST" && vote) return voteReport(request, env, vote[1]);
+      const del = url.pathname.match(/^\/v1\/reports\/([A-Za-z0-9-]{8,64})\/delete$/);
+      if (request.method === "POST" && del) return deleteReport(request, env, del[1]);
       const abuse = url.pathname.match(/^\/v1\/reports\/([A-Za-z0-9-]{8,64})\/abuse$/);
       if (request.method === "POST" && abuse) return abuseReport(request, env, abuse[1]);
       return fail(request, env, 404, "not_found");

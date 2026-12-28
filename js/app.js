@@ -3,7 +3,7 @@
    Carte OpenStreetMap/Leaflet, recherche Photon/Nominatim, itinéraires OSRM (FOSSGIS),
    lieux Overpass. Aucun compte, aucune position codée en dur. */
 (function () {
-  const APP_VERSION = "7";
+  const APP_VERSION = "8";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const LS = {
@@ -47,6 +47,7 @@
     reportScope: LS.get("reportScope", "near"),
     reportVotes: LS.get("reportVotes", {}),
     reportAbuses: LS.get("reportAbuses", {}),
+    reportOwnerTokens: LS.get("reportOwnerTokens", {}),
     reportsLoading: false,
     trace: LS.get("trace", []),
     recording: false,
@@ -863,6 +864,10 @@
     }
     return token;
   }
+  function newOwnerToken() {
+    return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() + "-" + Math.random().toString(36).slice(2) :
+      "owner-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  }
   function backendConfig() {
     const c = window.CAPNORD_CONFIG || {};
     const url = String(c.reportsApiUrl || "").trim().replace(/\/+$/, "");
@@ -909,6 +914,8 @@
       still_count: Number(r.still_count || 0), gone_count: Number(r.gone_count || 0),
       abuse_count: Number(r.abuse_count || 0),
       my_vote: r.my_vote || state.reportVotes[String(r.id || r.report_id || "")] || null,
+      mine: Boolean(r.mine || state.reportOwnerTokens[String(r.id || r.report_id || "")]),
+      gone_remaining: r.gone_remaining == null ? null : Number(r.gone_remaining),
       source: source || r.source || "local",
       merged: Boolean(r.merged)
     };
@@ -1017,6 +1024,8 @@
     box.appendChild(makeReportActionButton("gone", r, "❌ " + t("gone"), myVote === "gone", false));
     if (r.source === "local") {
       box.appendChild(makeReportActionButton("delete", r, "🗑️ " + t("deleteReport"), false, false));
+    } else if (r.mine || state.reportOwnerTokens[r.id]) {
+      box.appendChild(makeReportActionButton("removeMine", r, "🗑️ " + t("removeMyReport"), false, false));
     } else {
       box.appendChild(makeReportActionButton("abuse", r, "🚨 " + t("reportAbuse"), false, Boolean(state.reportAbuses[r.id])));
     }
@@ -1181,6 +1190,7 @@
     }
     const description = $("#reportDescription").value.trim().slice(0, 80);
     setReportButtonsDisabled(true);
+    const ownerToken = newOwnerToken();
     getReportPoint().then((point) => {
       if (backendConfigured()) {
         return reportsApi("/v1/reports", {
@@ -1190,10 +1200,15 @@
             lat: Math.round(point.lat * 100000) / 100000,
             lon: Math.round(point.lon * 100000) / 100000,
             description: description,
-            deviceToken: reportDeviceToken()
+            deviceToken: reportDeviceToken(),
+            ownerToken: ownerToken
           }
         }).then((data) => {
           const row = data && data.report;
+          if (row && (row.mine || !row.merged)) {
+            state.reportOwnerTokens[String(row.id)] = ownerToken;
+            LS.set("reportOwnerTokens", state.reportOwnerTokens);
+          }
           const report = normalizeReport(row, "shared");
           if (report) {
             state.communityReports = [report].concat(state.communityReports.filter((r) => r.id !== report.id));
@@ -1252,20 +1267,29 @@
     }
     if (!backendConfigured()) { status(t("sharingNotActive"), true); return; }
     const path = "/v1/reports/" + encodeURIComponent(report.id) +
-      (action === "abuse" ? "/abuse" : "/vote");
+      (action === "abuse" ? "/abuse" : action === "removeMine" ? "/delete" : "/vote");
+    const ownerToken = state.reportOwnerTokens[report.id] || undefined;
     const payload = action === "abuse" ?
       { deviceToken: reportDeviceToken() } :
-      { vote: action, deviceToken: reportDeviceToken() };
+      action === "removeMine" ?
+        { deviceToken: reportDeviceToken(), ownerToken: ownerToken } :
+        { vote: action, deviceToken: reportDeviceToken(), ownerToken: ownerToken };
     reportsApi(path, { method: "POST", body: payload }).then((data) => {
       const row = data && data.report;
       if (action === "abuse") {
         state.reportAbuses[report.id] = Date.now();
         LS.set("reportAbuses", state.reportAbuses);
         status(t("abuseThanks"));
+      } else if (action === "removeMine" || (row && row.removed)) {
+        delete state.reportOwnerTokens[report.id];
+        LS.set("reportOwnerTokens", state.reportOwnerTokens);
+        status(t("reportRemoved"));
       } else {
         state.reportVotes[report.id] = action;
         LS.set("reportVotes", state.reportVotes);
-        status(t("voteThanks"));
+        if (action === "gone" && row && row.gone_remaining != null) {
+          status(t("goneThanksRemaining", { n: row.gone_remaining }));
+        } else status(t("voteThanks"));
       }
       if (row && row.status && row.status !== "active") {
         state.communityReports = state.communityReports.filter((r) => String(r.id || r.report_id) !== report.id);

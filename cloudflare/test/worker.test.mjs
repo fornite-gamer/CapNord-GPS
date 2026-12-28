@@ -106,18 +106,68 @@ test("validation et anti-spam création", async () => {
   assert.equal((await limited.json()).error, "rate_limit_exceeded");
 });
 
-test("trois votes plus là retirent une alerte", async () => {
+test("deux votes plus là retirent, avec nombre restant clair", async () => {
   const e = env();
   const created = await worker.fetch(post("/v1/reports", {
     type: "police", lat: 45.5, lon: -73.5, description: "", deviceToken: token(1)
   }), e);
   const report = (await created.json()).report;
-  let last;
-  for (const n of [2, 3, 4]) {
-    last = await worker.fetch(post(`/v1/reports/${report.id}/vote`, {
-      vote: "gone", deviceToken: token(n)
-    }), e);
-    assert.equal(last.status, 200);
-  }
-  assert.equal((await last.json()).report.status, "gone");
+  assert.equal(report.mine, true);
+  assert.equal(report.gone_remaining, 2);
+  const first = await worker.fetch(post(`/v1/reports/${report.id}/vote`, {
+    vote: "gone", deviceToken: token(2)
+  }), e);
+  const firstReport = (await first.json()).report;
+  assert.equal(firstReport.status, "active");
+  assert.equal(firstReport.gone_remaining, 1);
+  const second = await worker.fetch(post(`/v1/reports/${report.id}/vote`, {
+    vote: "gone", deviceToken: token(3)
+  }), e);
+  const secondReport = (await second.json()).report;
+  assert.equal(secondReport.status, "removed");
+  assert.equal(secondReport.removed, true);
+  assert.equal(secondReport.gone_remaining, 0);
+});
+
+test("créateur existant sans jeton retire immédiatement, autre appareil refusé", async () => {
+  const e = env();
+  const created = await worker.fetch(post("/v1/reports", {
+    type: "hazard", lat: 0, lon: 0, description: "", deviceToken: token(1)
+  }), e);
+  const report = (await created.json()).report;
+  const forbidden = await worker.fetch(post(`/v1/reports/${report.id}/delete`, {
+    deviceToken: token(2)
+  }), e);
+  assert.equal(forbidden.status, 403);
+  const removed = await worker.fetch(post(`/v1/reports/${report.id}/delete`, {
+    deviceToken: token(1)
+  }), e);
+  assert.equal(removed.status, 200);
+  assert.equal((await removed.json()).report.status, "removed");
+});
+
+test("jeton créateur haché permet retrait depuis autre appareil/IP, Plus là créateur immédiat", async () => {
+  const e = env();
+  const ownerToken = "owner-token-secret-0001";
+  const created = await worker.fetch(post("/v1/reports", {
+    type: "hazard", lat: 0, lon: 0, description: "", deviceToken: token(1), ownerToken
+  }), e);
+  const report = (await created.json()).report;
+  const stored = e.DB.db.prepare("SELECT owner_token_hash FROM community_report_owners WHERE report_id = ?").get(report.id);
+  assert.ok(stored.owner_token_hash);
+  assert.notEqual(stored.owner_token_hash, ownerToken);
+  const removed = await worker.fetch(post(`/v1/reports/${report.id}/delete`, {
+    deviceToken: token(8), ownerToken
+  }, { "CF-Connecting-IP": "203.0.113.8" }), e);
+  assert.equal(removed.status, 200);
+  assert.equal((await removed.json()).report.removed, true);
+
+  const created2 = await worker.fetch(post("/v1/reports", {
+    type: "traffic", lat: 1, lon: 1, description: "", deviceToken: token(1)
+  }), e);
+  const report2 = (await created2.json()).report;
+  const gone = await worker.fetch(post(`/v1/reports/${report2.id}/vote`, {
+    vote: "gone", deviceToken: token(1)
+  }), e);
+  assert.equal((await gone.json()).report.status, "removed");
 });
